@@ -1075,7 +1075,7 @@ function injectFont() {
         if (activeView === 'shop') return renderAppView(pane, 'shop', 'Cửa Hàng Hệ Thống', 'Gọi mô hình để tạo và làm mới sản phẩm', renderShopBody);
         if (activeView === 'draw') return renderAppView(pane, 'draw', 'Quay Thưởng Hệ Thống', 'Quay 1 lần ' + DRAW_COST_ONE + ' / 10 lần ' + DRAW_COST_TEN, renderDrawBody);
         if (activeView === 'decompose') return renderAppView(pane, 'decompose', 'Phân Giải Vật Phẩm', 'Nhập tên vật phẩm để phân giải', renderDecomposeBody);
-        if (activeView === 'inventory') return renderAppView(pane, 'inventory', 'Kho Đồ', 'Nhấn "Sử Dụng" để dùng vật phẩm', renderInventoryBody);
+        if (activeView === 'inventory') return renderAppView(pane, 'inventory', 'Kho Đồ', 'Nhấn "Lấy ra" để lấy vật phẩm khỏi túi', renderInventoryBody);
         if (activeView === 'chat') return renderChatView(pane);
         if (activeView.indexOf('excl')===0){var idx=parseInt(activeView.slice(4))||0;var excls=state.exclusiveFunctions||[];var ef=excls[idx]||{};return renderAppView(pane,'excl'+idx,ef.name||'Chức Năng Riêng',ef.desc||'',function(b){renderExclBody(b,idx)});}
     }
@@ -1357,7 +1357,7 @@ function paintHomeTasks(){var list=document.getElementById('nlsp-task-list-home'
     function renderInventoryBody(body) {
         body.innerHTML = `
             <div class="nlsp-page-head">
-                <span class="nlsp-page-sub">Nhấn "Sử Dụng" để dùng vật phẩm; vật phẩm sẽ được ghi vào nội dung và biến khỏi kho.</span>
+                <span class="nlsp-page-sub">Nhấn "Lấy ra" để lấy vật phẩm khỏi túi; AI sẽ được nhắc mô tả việc lấy ra trong lượt trả lời kế tiếp.</span>
             </div>
             <div id="nlsp-inv-list"></div>
         `;
@@ -1388,7 +1388,7 @@ function paintHomeTasks(){var list=document.getElementById('nlsp-task-list-home'
                 <div class="idesc" style="margin-top:4px;">${escapeText(it.desc || '')}</div>
                 <div class="ibot" style="margin-top:6px;">
                     <span class="nlsp-page-sub">Nguồn: ${escapeText(it.from || '')}${when ? ' · ' + escapeText(when) : ''}</span>
-                    <button class="nlsp-btn" data-use="${i}">Sử Dụng</button>
+                    <button class="nlsp-btn" data-use="${i}">Lấy ra</button>
                 </div>
             </div>`;
         }).join('');
@@ -1400,10 +1400,8 @@ function paintHomeTasks(){var list=document.getElementById('nlsp-task-list-home'
         if (!item) return;
         state.inventory.splice(idx, 1);
         saveState();
-        toast('Đã sử dụng「' + (item.name || '') + '」', 'success');
-        await insertIntoChat('🎒 Sử dụng vật phẩm: ' + (item.name || ''),
-            'Tác dụng: ' + (item.desc || '') + (item.category ? '\nLoại: ' + item.category : '') + (item.rarity ? '\nĐộ hiếm: ' + item.rarity : ''),
-            'use');
+        toast('Đã lấy ra「' + (item.name || '') + '」', 'success');
+        reportItemTakeOut(item);
         paintInventory();
     }
 
@@ -1795,6 +1793,14 @@ function paintHomeTasks(){var list=document.getElementById('nlsp-task-list-home'
         }
         host.reportAction(kind, text);
         return true;
+    }
+    function reportItemTakeOut(item) {
+        const sysName = state.system.name || 'Bảng Hệ Thống';
+        const tags = [item.category ? 'Loại: ' + item.category : '', item.rarity ? 'Độ hiếm: ' + item.rarity : ''].filter(Boolean).join(', ');
+        return reportAction('use', 'Người chơi vừa lấy ra vật phẩm「' + (item.name || '') + '」từ Túi đồ của hệ thống ' + sysName
+            + (item.desc ? ' — Tác dụng: ' + String(item.desc).split('\n').map((x) => x.trim()).filter(Boolean).join('; ') : '')
+            + (tags ? ' (' + tags + ')' : '')
+            + '. Vật phẩm đã rời khỏi Túi đồ và xuất hiện trong tay người chơi. Hãy mô tả việc lấy vật phẩm này ra trong chính văn; chưa tự ý dùng hay kích hoạt tác dụng của nó trừ khi người chơi yêu cầu.');
     }
     function reportTaskStart(t) {
         return reportAction('task-start', 'Người chơi vừa nhận nhiệm vụ「' + (t.name || '') + '」' + (t.goal ? ' — Mục tiêu: ' + t.goal : '') + '. Hãy thể hiện việc nhận nhiệm vụ này trong chính văn.');
