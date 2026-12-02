@@ -1,0 +1,5 @@
+# Tavern Helper exports can carry API URLs and keys in their "data" field.
+# Keep the source export local; only the generated src/panel.js is committed.
+tavern_helper_script-*.json
+*.local.json
+node_modules/

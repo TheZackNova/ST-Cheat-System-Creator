@@ -1,0 +1,9 @@
+{
+    "display_name": "ST Cheat System Creator (Bảng Hệ Thống)",
+    "loading_order": 100,
+    "js": "index.js",
+    "author": "TheZackNova",
+    "version": "1.0.0",
+    "homePage": "https://github.com/TheZackNova/ST-Cheat-System-Creator",
+    "auto_update": false
+}
