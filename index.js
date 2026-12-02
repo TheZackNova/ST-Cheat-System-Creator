@@ -7,6 +7,7 @@
  * falls back to SillyTavern.getContext() and the DOM.
  */
 import { startPanel } from './src/panel.js';
+import { createPromptBridge } from './src/prompt.js';
 
 const MODULE = 'nailong_system_panel';
 const LOG = '[Hệ Thống]';
@@ -36,25 +37,23 @@ const host = {
         const c = ctx();
         c.extensionSettings[MODULE] = JSON.parse(JSON.stringify(state));
         c.saveSettingsDebounced();
+        bridge.refresh();
     },
+    reportAction: (kind, text) => bridge.report(kind, text),
+    isLinked: () => bridge.isLinked(),
+    canLink: () => bridge.canLink(),
+    setLinked: (on) => bridge.setLinked(on),
+    onLinkChange: (cb) => bridge.onChange(cb),
+    characterName: () => String(ctx().name2 || ''),
 };
+
+/* ---------- Prompt injection (reads the saved copy of the shared state) ---------- */
+const bridge = createPromptBridge(ctx, () => host.readStored() || {});
 
 /* ---------- Tavern Helper compatible adapter ---------- */
 function lastMessageId() {
     const chat = ctx().chat;
     return Array.isArray(chat) && chat.length ? chat.length - 1 : -1;
-}
-
-function rerenderMessage(id, message) {
-    const c = ctx();
-    if (typeof c.updateMessageBlock === 'function') {
-        c.updateMessageBlock(id, message);
-        return;
-    }
-    const el = document.querySelector(`#chat .mes[mesid="${id}"] .mes_text`);
-    if (el && typeof c.messageFormatting === 'function') {
-        el.innerHTML = c.messageFormatting(message.mes, message.name, message.is_system, message.is_user, id);
-    }
 }
 
 async function loadWorldInfoNative(name) {
@@ -73,25 +72,6 @@ const TH = {
     getLastMessageId() {
         const f = th('getLastMessageId');
         return f ? f() : lastMessageId();
-    },
-    getChatMessages(id) {
-        const f = th('getChatMessages');
-        if (f) return f(id);
-        const m = ctx().chat[id];
-        return m ? [{ message_id: id, message: String(m.mes ?? ''), name: m.name, is_user: !!m.is_user }] : [];
-    },
-    async setChatMessages(list, options) {
-        const f = th('setChatMessages');
-        if (f) return f(list, options);
-        const c = ctx();
-        for (const item of list) {
-            const m = c.chat[item.message_id];
-            if (!m) continue;
-            m.mes = item.message;
-            rerenderMessage(item.message_id, m);
-        }
-        if (typeof c.saveChat === 'function') await c.saveChat();
-        else if (typeof c.saveChatConditional === 'function') await c.saveChatConditional();
     },
     getWorldbookNames() {
         const f = th('getWorldbookNames');
@@ -152,6 +132,7 @@ function addSettingsDrawer() {
                 <div class="flex-container">
                     <div class="menu_button" data-nlsp="open">Mở bảng</div>
                 </div>
+                <label class="checkbox_label"><input type="checkbox" data-nlsp="link" /> <span data-nlsp="link-label">Liên kết thẻ nhân vật hiện tại</span></label>
                 <small>Tavern Helper: <span data-nlsp="th"></span></small>
             </div>
         </div>`;
@@ -159,6 +140,18 @@ function addSettingsDrawer() {
     wrap.querySelector('[data-nlsp="th"]').textContent = globalThis.TavernHelper
         ? 'có — dùng hàm Tavern Helper khi có'
         : 'không — dùng API gốc SillyTavern (danh sách script thẻ sẽ trống)';
+    const box = wrap.querySelector('[data-nlsp="link"]');
+    const label = wrap.querySelector('[data-nlsp="link-label"]');
+    const paint = () => {
+        box.checked = bridge.isLinked();
+        box.disabled = !bridge.canLink();
+        label.textContent = bridge.canLink()
+            ? 'Liên kết thẻ nhân vật hiện tại (' + host.characterName() + ')'
+            : 'Liên kết thẻ nhân vật (chưa mở chat với nhân vật)';
+    };
+    box.addEventListener('change', () => bridge.setLinked(box.checked));
+    bridge.onChange(paint);
+    paint();
     container.appendChild(wrap);
 }
 
@@ -183,6 +176,7 @@ function init() {
     }
     try {
         panel = startPanel(TH, host);
+        bridge.refresh();
     } catch (e) {
         console.error(LOG, 'Khởi động bảng thất bại:', e);
     }

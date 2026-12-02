@@ -2,7 +2,7 @@
 
 SillyTavern UI extension that runs the **Bảng Hệ Thống** ("Tạo hệ thống tuỳ thân") panel — a personal "system" with tasks, shop, gacha draws, inventory and chat, driven by your own OpenAI-compatible API.
 
-It is a conversion of the Tavern Helper (JS-Slash-Runner) script of the same name. The panel UI and logic are unchanged; only the host glue was replaced.
+It is a conversion of the Tavern Helper (JS-Slash-Runner) script of the same name. The panel UI and logic come from that script; chat insertion was replaced by prompt injection.
 
 ## Install
 
@@ -36,10 +36,27 @@ Without Tavern Helper, the "card scripts" context list is empty (that feature re
 
 Your API URL and key are stored in SillyTavern's `settings.json` (extension settings) and in browser `localStorage`. Requests go directly from your browser to the API URL you configure.
 
-## Rebuild from a newer script export
+## Prompt injection
+
+The panel no longer writes into chat messages. Instead, while the current character is **linked**, the system's data is injected into the prompt (in-chat, depth 4):
 
 ```
-node scripts/build-from-script.mjs "path/to/tavern_helper_script-....json"
+[Hệ thống - <tên hệ thống>]
+Ký chủ: <tên user> · Điểm: <điểm>
+Chức năng / Giới thiệu
+Ứng dụng: chức năng riêng (tên + mô tả)
+Kho đồ: vật phẩm ×số lượng
+Nhiệm vụ đang làm
 ```
 
-Only the script's `content` is read; the export's `data` block (which may contain your API key) is never copied. Exports matching `tavern_helper_script-*.json` are git-ignored.
+- **Link toggle:** 🔗 icon in the panel's top bar, or the checkbox in the extension settings. Stored per character; group chats cannot be linked.
+- **Reminders:** starting/completing tasks, buying, using items, drawing, decomposing and using a system function add a line under `[Lời nhắc cho AI]` asking the AI to show it in the narrative. A reminder stays through the next AI reply (including swipes/regenerations) and is removed when you send the following message.
+- The system data itself is shared by all characters; only the link is per character.
+
+## Development
+
+```
+npm test
+```
+
+Runs the prompt-builder and bridge tests (`node --test`). `src/panel.js` is hand-maintained; the original Tavern Helper export is no longer used to regenerate it.
