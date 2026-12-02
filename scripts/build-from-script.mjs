@@ -80,7 +80,49 @@ replaceOnce(
     '    /* Extension: nút mở bảng do index.js đăng ký (menu đũa phép + bảng cài đặt) */\n\n$1',
 );
 
-// 5. Close the factory and hand the controller back.
+// 5. Fix: "Tải Mô Hình" used to set connected=true and call render(), which jumps
+//    to the main menu when the system is already initialized (editing the API from
+//    ⚙ → "Quay Lại Cài Đặt API"). Stay on the API page, show the fetched model list,
+//    and let "Tiếp Theo" move on; when editing, "Tiếp Theo" returns to the setup page.
+replaceOnce(
+    'pull models stays on API page',
+    `                setStatus(\`Đã lấy \${models.length} mô hình, chuyển bước tiếp theo…\`, 'ok');
+                state.connected = true;
+                saveApiToLS(); saveState();
+                render();`,
+    `                const mtElPull = getDoc().getElementById('nlsp-api-maxtokens');
+                if (mtElPull) state.api.maxTokens = Math.max(100, Number(mtElPull.value) || 30000);
+                saveApiToLS(); saveState();
+                renderApi();
+                const stEl = getDoc().getElementById('nlsp-api-status');
+                if (stEl) { stEl.textContent = \`Đã lấy \${models.length} mô hình. Chọn mô hình rồi bấm "Tiếp Theo".\`; stEl.style.color = '#9dffb0'; }`,
+);
+replaceOnce(
+    'next button returns to setup when editing',
+    `            state.connected = true;
+            saveApiToLS(); saveState();
+            render();
+        });
+    }`,
+    `            state.connected = true;
+            saveApiToLS(); saveState();
+            if (state._editingSetup) renderInit(); else render();
+        });
+    }`,
+);
+
+// 6. Fix: selecting text in an input and releasing the mouse over the backdrop fires a
+//    click whose target is the overlay, which closed the panel. Only close when the
+//    press also started on the backdrop.
+replaceOnce(
+    'backdrop close needs press on backdrop',
+    "overlay.addEventListener('click', (ev) => { if (ev.target === overlay) overlay.remove(); });",
+    "let downOnBackdrop = false;\n" +
+        "        overlay.addEventListener('pointerdown', (ev) => { downOnBackdrop = ev.target === overlay; });\n" +
+        "        overlay.addEventListener('click', (ev) => { if (ev.target === overlay && downOnBackdrop) overlay.remove(); downOnBackdrop = false; });",
+);
+
+// 7. Close the factory and hand the controller back.
 replaceOnce('footer', /\n\}\)\(\);\s*$/, '\n    return window.NailongSystemPanel;\n}\n');
 
 // Safety: nothing from the Tavern Helper iframe runtime may remain.

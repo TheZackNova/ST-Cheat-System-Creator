@@ -424,7 +424,9 @@ function injectFont() {
         overlay = doc.createElement('div');
         
         overlay.id = OVERLAY_ID;
-        overlay.addEventListener('click', (ev) => { if (ev.target === overlay) overlay.remove(); });
+        let downOnBackdrop = false;
+        overlay.addEventListener('pointerdown', (ev) => { downOnBackdrop = ev.target === overlay; });
+        overlay.addEventListener('click', (ev) => { if (ev.target === overlay && downOnBackdrop) overlay.remove(); downOnBackdrop = false; });
         /* Gắn vào <html> để thoát phần tử cha bị transform (mobile ST làm hỏng position:fixed) */
         (doc.documentElement || doc.body).appendChild(overlay);
         pinOverlayToViewport(overlay);
@@ -657,10 +659,12 @@ function injectFont() {
                 state.api.models = models;
                 if (!state.api.model || !models.includes(state.api.model)) state.api.model = models[0];
                 saveApiToLS(); saveState();
-                setStatus(`Đã lấy ${models.length} mô hình, chuyển bước tiếp theo…`, 'ok');
-                state.connected = true;
+                const mtElPull = getDoc().getElementById('nlsp-api-maxtokens');
+                if (mtElPull) state.api.maxTokens = Math.max(100, Number(mtElPull.value) || 30000);
                 saveApiToLS(); saveState();
-                render();
+                renderApi();
+                const stEl = getDoc().getElementById('nlsp-api-status');
+                if (stEl) { stEl.textContent = `Đã lấy ${models.length} mô hình. Chọn mô hình rồi bấm "Tiếp Theo".`; stEl.style.color = '#9dffb0'; }
             } catch (e) {
                 setStatus('Tải thất bại: ' + (e && e.message || e), 'error');
             }
@@ -673,7 +677,7 @@ function injectFont() {
             state.api.maxTokens = Math.max(100, Number(mtEl ? mtEl.value : 30000) || 30000);
             state.connected = true;
             saveApiToLS(); saveState();
-            render();
+            if (state._editingSetup) renderInit(); else render();
         });
     }
 
