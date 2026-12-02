@@ -7,7 +7,7 @@
  * falls back to SillyTavern.getContext() and the DOM.
  */
 import { startPanel } from './src/panel.js';
-import { createPromptBridge } from './src/prompt.js';
+import { createPromptBridge, readSharedState } from './src/prompt.js';
 
 const MODULE = 'nailong_system_panel';
 const LOG = '[Hệ Thống]';
@@ -48,7 +48,10 @@ const host = {
 };
 
 /* ---------- Prompt injection (reads the saved copy of the shared state) ---------- */
-const bridge = createPromptBridge(ctx, () => host.readStored() || {});
+function browserStorage() {
+    try { return window.localStorage; } catch (e) { return null; }
+}
+const bridge = createPromptBridge(ctx, () => readSharedState(ctx().extensionSettings, browserStorage()));
 
 /* ---------- Tavern Helper compatible adapter ---------- */
 function lastMessageId() {

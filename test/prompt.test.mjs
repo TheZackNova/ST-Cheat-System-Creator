@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildSystemPrompt, addReminder, onUserMessageSent } from '../src/prompt.js';
+import { buildSystemPrompt, addReminder, onUserMessageSent, readSharedState } from '../src/prompt.js';
 
 const sample = () => ({
     initialized: true,
@@ -72,6 +72,8 @@ function fakeCtx(name2 = 'A') {
         name1: 'An',
         name2,
         groupId: null,
+        characterId: 0,
+        chatId: 'chat-' + name2,
         chat: [{ mes: 'hi' }],
         extensionSettings: {},
         injected: [],
@@ -145,4 +147,58 @@ test('reminders persist in extension settings', () => {
     const b2 = createPromptBridge(() => c, sample);
     b2.refresh();
     assert.ok(c.last().text.includes('- U'));
+});
+
+/* ---------- Final review fixes ---------- */
+
+test('pseudo character (no characterId) cannot link', () => {
+    const c = fakeCtx('SillyTavern System');
+    c.characterId = undefined;
+    const b = createPromptBridge(() => c, sample);
+    assert.equal(b.canLink(), false);
+    b.setLinked(true);
+    assert.equal(b.isLinked(), false);
+});
+
+test('MESSAGE_SENT in another chat keeps pending reminders', () => {
+    const c = fakeCtx('A');
+    const b = createPromptBridge(() => c, sample);
+    b.setLinked(true);
+    b.report('task-start', 'nhận T1');
+    c.name2 = 'B'; c.chatId = 'chat-B';
+    c.fire('chat_changed');
+    c.fire('message_sent');
+    c.fire('message_sent');
+    c.name2 = 'A'; c.chatId = 'chat-A';
+    c.fire('chat_changed');
+    assert.ok(c.last().text.includes('nhận T1'));
+});
+
+test('reminders only shown in the chat they were made in', () => {
+    const c = fakeCtx('A');
+    const b = createPromptBridge(() => c, sample);
+    b.setLinked(true);
+    b.report('buy', 'mua X');
+    c.name2 = 'B'; c.chatId = 'chat-B';
+    b.setLinked(true);
+    assert.ok(!c.last().text.includes('mua X'));
+});
+
+test('inventory capped at 30 with remainder note and short descriptions', () => {
+    const s = sample();
+    s.inventory = Array.from({ length: 35 }, (_, i) => ({ name: 'Đồ ' + i, desc: 'x'.repeat(400) }));
+    const p = buildSystemPrompt(s, 'An', []);
+    assert.ok(p.includes('- Đồ 29'));
+    assert.ok(!p.includes('- Đồ 30 '));
+    assert.ok(p.includes('…và 5 món khác'));
+    assert.ok(!p.includes('x'.repeat(200)));
+});
+
+test('readSharedState falls back to localStorage copy', () => {
+    const saved = { schema: 3, initialized: true, points: 7 };
+    const storage = { getItem: (k) => (k === 'nlsp_full_state' ? JSON.stringify(saved) : null) };
+    assert.equal(readSharedState({}, storage).points, 7);
+    assert.equal(readSharedState({ nailong_system_panel: { points: 9 } }, storage).points, 9);
+    assert.deepEqual(readSharedState({}, { getItem: () => null }), {});
+    assert.deepEqual(readSharedState({}, { getItem: () => '{bad' }), {});
 });

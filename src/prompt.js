@@ -25,9 +25,17 @@ function groupInventory(items) {
     return [...groups.values()];
 }
 
+const MAX_ITEMS = 30;
+const MAX_DESC = 160;
+
+function shorten(text) {
+    const t = clean(text);
+    return t.length > MAX_DESC ? t.slice(0, MAX_DESC - 1) + '…' : t;
+}
+
 function inventoryLine({ item, count }) {
     const tags = [item.category, item.rarity].filter(Boolean).join(', ');
-    const desc = clean(item.desc);
+    const desc = shorten(item.desc);
     return `- ${clean(item.name)} ×${count}${tags ? ` (${tags})` : ''}${desc ? `: ${desc}` : ''}`;
 }
 
@@ -64,7 +72,8 @@ export function buildSystemPrompt(state, userName, reminders) {
     if (apps.length) lines.push('Ứng dụng:', ...apps.map(appLine));
 
     const inv = groupInventory(state.inventory);
-    lines.push('Kho đồ:', ...(inv.length ? inv.map(inventoryLine) : ['- (trống)']));
+    lines.push('Kho đồ:', ...(inv.length ? inv.slice(0, MAX_ITEMS).map(inventoryLine) : ['- (trống)']));
+    if (inv.length > MAX_ITEMS) lines.push(`- …và ${inv.length - MAX_ITEMS} món khác`);
 
     const doing = (state.tasks || []).filter((t) => t && t.status === 'doing');
     if (doing.length) lines.push('Nhiệm vụ đang làm:', ...doing.map(taskLine));
@@ -81,8 +90,10 @@ export function buildSystemPrompt(state, userName, reminders) {
 
 /* ---------- Pure: reminder lifecycle ---------- */
 
-export function addReminder(list, kind, text) {
-    return [...(Array.isArray(list) ? list : []), { kind, text: String(text ?? ''), sentAt: null }];
+export function addReminder(list, kind, text, chatId) {
+    const r = { kind, text: String(text ?? ''), sentAt: null };
+    if (chatId !== undefined) r.chatId = chatId;
+    return [...(Array.isArray(list) ? list : []), r];
 }
 
 /** First user send arms a reminder (it rides that AI turn); the next send drops it. */
@@ -110,9 +121,13 @@ export function createPromptBridge(getCtx, readState) {
     const settings = () => getCtx().extensionSettings;
     const charKey = () => {
         const c = getCtx();
-        return c.groupId ? '' : String(c.name2 || '').trim();
+        if (c.groupId || c.characterId === undefined || c.characterId === null) return '';
+        return String(c.name2 || '').trim();
     };
-    const reminders = () => (Array.isArray(settings()[REMINDERS_KEY]) ? settings()[REMINDERS_KEY] : []);
+    const allReminders = () => (Array.isArray(settings()[REMINDERS_KEY]) ? settings()[REMINDERS_KEY] : []);
+    const chatId = () => String(getCtx().chatId ?? '');
+    const isHere = (r) => (r.chatId ?? '') === chatId();
+    const reminders = () => allReminders().filter(isHere);
     const setReminders = (list) => {
         settings()[REMINDERS_KEY] = list;
         getCtx().saveSettingsDebounced();
@@ -153,7 +168,7 @@ export function createPromptBridge(getCtx, readState) {
 
     function report(kind, text) {
         if (!isLinked()) return;
-        setReminders(addReminder(reminders(), kind, text));
+        setReminders(addReminder(allReminders(), kind, text, chatId()));
         refresh();
     }
 
@@ -167,7 +182,9 @@ export function createPromptBridge(getCtx, readState) {
     const types = getCtx().event_types || {};
     on(types.CHAT_CHANGED, () => { refresh(); notify(); });
     on(types.MESSAGE_SENT, () => {
-        if (reminders().length) setReminders(onUserMessageSent(reminders()));
+        if (isLinked() && reminders().length) {
+            setReminders([...allReminders().filter((r) => !isHere(r)), ...onUserMessageSent(reminders())]);
+        }
         refresh();
     });
 
@@ -183,4 +200,20 @@ export function createPromptBridge(getCtx, readState) {
             listeners.length = 0;
         },
     };
+}
+
+
+/* ---------- Shared state for the bridge ---------- */
+
+/** Saved copy from extension settings, else the browser copy the old script wrote. */
+export function readSharedState(extensionSettings, storage) {
+    const saved = extensionSettings && extensionSettings[PROMPT_ID];
+    if (saved && typeof saved === 'object') return saved;
+    try {
+        const raw = storage && storage.getItem('nlsp_full_state');
+        const parsed = raw ? JSON.parse(raw) : null;
+        return parsed && typeof parsed === 'object' ? parsed : {};
+    } catch (e) {
+        return {};
+    }
 }
