@@ -8,10 +8,12 @@
  */
 import { startPanel } from './src/panel.js';
 import { createPromptBridge, readSharedState } from './src/prompt.js';
+import { createFab } from './src/fab.js';
 
 const MODULE = 'nailong_system_panel';
 const LOG = '[Hệ Thống]';
 const MENU_ID = 'nlsp-ext-menu-item';
+const UI_KEY = 'nailong_system_panel_ui';
 const SETTINGS_ID = 'nlsp-ext-settings';
 
 function ctx() {
@@ -135,6 +137,7 @@ function addSettingsDrawer() {
                 <div class="flex-container">
                     <div class="menu_button" data-nlsp="open">Mở bảng</div>
                 </div>
+                <label class="checkbox_label"><input type="checkbox" data-nlsp="fab" /> <span>Hiện nút nổi 🔮</span></label>
                 <label class="checkbox_label"><input type="checkbox" data-nlsp="link" /> <span data-nlsp="link-label">Liên kết thẻ nhân vật hiện tại</span></label>
                 <small>Tavern Helper: <span data-nlsp="th"></span></small>
             </div>
@@ -154,6 +157,9 @@ function addSettingsDrawer() {
     };
     box.addEventListener('change', () => bridge.setLinked(box.checked));
     bridge.onChange(paint);
+    const fabBox = wrap.querySelector('[data-nlsp="fab"]');
+    fabBox.checked = fabEnabled();
+    fabBox.addEventListener('change', () => setFabEnabled(fabBox.checked));
     paint();
     container.appendChild(wrap);
 }
@@ -173,6 +179,21 @@ function registerSlashCommand() {
     );
 }
 
+/* ---------- Floating button ---------- */
+const fab = createFab({ onClick: () => toggle(), isLinked: () => bridge.isLinked() });
+bridge.onChange(() => fab.paintLinked());
+
+function fabEnabled() {
+    const ui = ctx().extensionSettings[UI_KEY];
+    return !ui || ui.showFab !== false;
+}
+function setFabEnabled(on) {
+    const c = ctx();
+    c.extensionSettings[UI_KEY] = { ...(c.extensionSettings[UI_KEY] || {}), showFab: !!on };
+    c.saveSettingsDebounced();
+    fab.show(!!on);
+}
+
 function init() {
     if (globalThis.NailongSystemPanel) {
         console.warn(LOG, 'Đã có NailongSystemPanel (script Tavern Helper cũ còn bật?). Hãy tắt script cũ để tránh chạy 2 bảng.');
@@ -183,6 +204,7 @@ function init() {
     } catch (e) {
         console.error(LOG, 'Khởi động bảng thất bại:', e);
     }
+    try { fab.show(fabEnabled()); } catch (e) { console.warn(LOG, 'Không thêm được nút nổi:', e); }
     try { addMenuItem(); } catch (e) { console.warn(LOG, 'Không thêm được mục menu:', e); }
     try { addSettingsDrawer(); } catch (e) { console.warn(LOG, 'Không thêm được bảng cài đặt:', e); }
     try { registerSlashCommand(); } catch (e) { console.warn(LOG, 'Không đăng ký được /hethong:', e); }

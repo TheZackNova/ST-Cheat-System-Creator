@@ -17,6 +17,7 @@ Then open the panel from:
 - the wand menu (🪄) → **Bảng Hệ Thống**, or
 - Extensions settings → **Bảng Hệ Thống (Cheat System)** → *Mở bảng*, or
 - the slash command `/hethong`.
+- the floating 🔮 button (drag to move; position is remembered per browser; a green dot means the current character is linked). Hide it in Extensions settings → *Hiện nút nổi*.
 
 **If you still have the old Tavern Helper script enabled, disable it**, otherwise two panels share the same overlay id.
 
