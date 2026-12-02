@@ -91,3 +91,96 @@ export function onUserMessageSent(list) {
         .filter((r) => r.sentAt === null)
         .map((r) => ({ ...r, sentAt: 1 }));
 }
+
+/* ---------- SillyTavern bridge ---------- */
+
+const LINKS_KEY = 'nailong_system_panel_links';
+const REMINDERS_KEY = 'nailong_system_panel_reminders';
+const IN_CHAT = 1;
+const DEPTH = 4;
+
+/**
+ * @param {() => object} getCtx returns SillyTavern.getContext()
+ * @param {() => object} readState returns the current shared panel state
+ */
+export function createPromptBridge(getCtx, readState) {
+    const listeners = [];
+    const subscriptions = [];
+
+    const settings = () => getCtx().extensionSettings;
+    const charKey = () => {
+        const c = getCtx();
+        return c.groupId ? '' : String(c.name2 || '').trim();
+    };
+    const reminders = () => (Array.isArray(settings()[REMINDERS_KEY]) ? settings()[REMINDERS_KEY] : []);
+    const setReminders = (list) => {
+        settings()[REMINDERS_KEY] = list;
+        getCtx().saveSettingsDebounced();
+    };
+
+    function canLink() {
+        return charKey() !== '';
+    }
+
+    function isLinked() {
+        const key = charKey();
+        const links = settings()[LINKS_KEY];
+        return !!(key && links && links[key]);
+    }
+
+    function refresh() {
+        const c = getCtx();
+        const text = isLinked() ? buildSystemPrompt(readState(), c.name1, reminders()) : '';
+        if (typeof c.setExtensionPrompt === 'function') c.setExtensionPrompt(PROMPT_ID, text, IN_CHAT, DEPTH);
+    }
+
+    function notify() {
+        for (const cb of listeners) {
+            try { cb(isLinked()); } catch (e) { console.warn('[Hệ Thống] onChange lỗi:', e); }
+        }
+    }
+
+    function setLinked(on) {
+        const key = charKey();
+        if (!key) return;
+        const s = settings();
+        s[LINKS_KEY] = { ...(s[LINKS_KEY] || {}), [key]: !!on };
+        if (!on) delete s[LINKS_KEY][key];
+        getCtx().saveSettingsDebounced();
+        refresh();
+        notify();
+    }
+
+    function report(kind, text) {
+        if (!isLinked()) return;
+        setReminders(addReminder(reminders(), kind, text));
+        refresh();
+    }
+
+    function on(eventName, fn) {
+        const c = getCtx();
+        if (!eventName || !c.eventSource) return;
+        c.eventSource.on(eventName, fn);
+        subscriptions.push(() => c.eventSource.removeListener(eventName, fn));
+    }
+
+    const types = getCtx().event_types || {};
+    on(types.CHAT_CHANGED, () => { refresh(); notify(); });
+    on(types.MESSAGE_SENT, () => {
+        if (reminders().length) setReminders(onUserMessageSent(reminders()));
+        refresh();
+    });
+
+    return {
+        isLinked,
+        setLinked,
+        canLink,
+        report,
+        refresh,
+        onChange(cb) { listeners.push(cb); },
+        dispose() {
+            subscriptions.splice(0).forEach((off) => off());
+            listeners.length = 0;
+        },
+    };
+}

@@ -62,3 +62,87 @@ test('queue round-trips through JSON', () => {
     const r = addReminder([], 'excl', 'E');
     assert.deepEqual(JSON.parse(JSON.stringify(r)), r);
 });
+
+/* ---------- Bridge ---------- */
+import { createPromptBridge } from '../src/prompt.js';
+
+function fakeCtx(name2 = 'A') {
+    const handlers = {};
+    const c = {
+        name1: 'An',
+        name2,
+        groupId: null,
+        chat: [{ mes: 'hi' }],
+        extensionSettings: {},
+        injected: [],
+        saveSettingsDebounced() {},
+        setExtensionPrompt(id, text, pos, depth) { c.injected.push({ id, text, pos, depth }); },
+        event_types: { CHAT_CHANGED: 'chat_changed', MESSAGE_SENT: 'message_sent' },
+        eventSource: {
+            on(e, f) { (handlers[e] ||= []).push(f); },
+            removeListener(e, f) { handlers[e] = (handlers[e] || []).filter((x) => x !== f); },
+        },
+        fire(e) { (handlers[e] || []).forEach((f) => f()); },
+        last() { return c.injected[c.injected.length - 1]; },
+    };
+    return c;
+}
+
+test('bridge follows link per character', () => {
+    const c = fakeCtx('A');
+    const b = createPromptBridge(() => c, sample);
+    b.setLinked(true);
+    assert.ok(c.last().text.startsWith('[Hệ thống - '));
+    assert.deepEqual([c.last().id, c.last().pos, c.last().depth], ['nailong_system_panel', 1, 4]);
+    c.name2 = 'B';
+    c.fire('chat_changed');
+    assert.equal(c.last().text, '');
+    assert.equal(b.isLinked(), false);
+    c.name2 = 'A';
+    c.fire('chat_changed');
+    assert.ok(c.last().text.length > 0);
+});
+
+test('no character key -> empty prompt', () => {
+    const c = fakeCtx('');
+    const b = createPromptBridge(() => c, sample);
+    assert.equal(b.canLink(), false);
+    b.setLinked(true);
+    assert.equal(b.isLinked(), false);
+    b.refresh();
+    assert.equal(c.last().text, '');
+    const g = fakeCtx('A');
+    g.groupId = 'g1';
+    assert.equal(createPromptBridge(() => g, sample).canLink(), false);
+});
+
+test('report then two MESSAGE_SENT clears reminder', () => {
+    const c = fakeCtx('A');
+    const b = createPromptBridge(() => c, sample);
+    b.setLinked(true);
+    b.report('task-start', 'Người chơi vừa nhận nhiệm vụ「T1」');
+    assert.ok(c.last().text.includes('[Lời nhắc cho AI]'));
+    c.fire('message_sent');
+    assert.ok(c.last().text.includes('「T1」'));
+    c.fire('message_sent');
+    assert.ok(!c.last().text.includes('[Lời nhắc cho AI]'));
+});
+
+test('report while unlinked stores nothing', () => {
+    const c = fakeCtx('A');
+    const b = createPromptBridge(() => c, sample);
+    b.report('buy', 'X');
+    b.setLinked(true);
+    assert.ok(!c.last().text.includes('[Lời nhắc cho AI]'));
+});
+
+test('reminders persist in extension settings', () => {
+    const c = fakeCtx('A');
+    const b = createPromptBridge(() => c, sample);
+    b.setLinked(true);
+    b.report('use', 'U');
+    b.dispose();
+    const b2 = createPromptBridge(() => c, sample);
+    b2.refresh();
+    assert.ok(c.last().text.includes('- U'));
+});
