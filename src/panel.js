@@ -1037,11 +1037,23 @@ function injectFont() {
     function renderMain() {
         setShell(`
             ${shellTopBar(state.system.name || 'Bảng Hệ Thống', state.system.purpose || '',
-                `<span class="nlsp-pt-pill">Điểm ${state.points}</span><span class="nlsp-icon" id="nlsp-link"></span><span class="nlsp-icon" id="nlsp-cog" title="Cấu hình lại">⚙</span><span class="nlsp-close" id="nlsp-close-main" title="Đóng">×</span>`)}
+                `<span class="nlsp-pt-pill" title="Nhấn 3 lần để chỉnh sửa điểm" style="cursor:pointer;user-select:none;">Điểm ${state.points}</span><span class="nlsp-icon" id="nlsp-link"></span><span class="nlsp-icon" id="nlsp-cog" title="Cấu hình lại">⚙</span><span class="nlsp-close" id="nlsp-close-main" title="Đóng">×</span>`)}
             <div class="nlsp-body"><div class="nlsp-pane" id="nlsp-pane"></div></div>
         `);
         on('nlsp-close-main', 'click', closePanel);
         on('nlsp-cog', 'click', () => { state._editingSetup = true; saveState(); renderInit(); });
+        const pill = getDoc().querySelector('.nlsp-pt-pill');
+        if (pill) {
+            /* Nhấn 3 lần liên tiếp (mỗi lần cách nhau < 500ms) để chỉnh điểm; tự đếm để chạy cả trên cảm ứng */
+            let taps = 0, last = 0;
+            pill.addEventListener('click', () => {
+                if (pill.querySelector('input')) return;
+                const now = Date.now();
+                taps = now - last < 500 ? taps + 1 : 1;
+                last = now;
+                if (taps >= 3) { taps = 0; editPoints(); }
+            });
+        }
         paintLinkIcon();
         on('nlsp-link', 'click', () => {
             if (!host.canLink()) { toast('Chỉ liên kết được khi đang chat với một nhân vật (không phải chat nhóm).', 'error'); return; }
@@ -1050,6 +1062,46 @@ function injectFont() {
             toast(next ? 'Đã liên kết với ' + host.characterName() + ': dữ liệu hệ thống được chèn vào prompt.' : 'Đã tắt liên kết với ' + host.characterName() + '.', next ? 'success' : 'info');
         });
         renderPane();
+    }
+
+    /* Chỉnh sửa điểm hệ thống ngay trên thanh trên cùng */
+    function editPoints() {
+        const doc = getDoc();
+        const pill = doc.querySelector('.nlsp-pt-pill');
+        if (!pill || pill.querySelector('input')) return;
+        pill.innerHTML = 'Điểm <input type="number" step="1" class="nlsp-input" id="nlsp-pt-input" style="width:90px;padding:2px 6px;font-size:12px;" />'
+            + '<span class="nlsp-icon" id="nlsp-pt-ok" title="Lưu">✓</span><span class="nlsp-icon" id="nlsp-pt-cancel" title="Huỷ">✕</span>';
+        const input = doc.getElementById('nlsp-pt-input');
+        input.value = String(state.points);
+        input.focus();
+        input.select();
+        let done = false;
+        const finish = (commit) => {
+            if (done) return;
+            done = true;
+            if (commit) {
+                const raw = String(input.value).trim();
+                const next = Math.trunc(Number(raw));
+                if (raw === '' || !Number.isFinite(next)) {
+                    toast('Điểm không hợp lệ', 'error');
+                } else if (next !== state.points) {
+                    const prev = state.points;
+                    state.points = next;
+                    saveState();
+                    toast('Đã chỉnh điểm: ' + prev + ' → ' + next, 'success');
+                }
+            }
+            renderMainTop();
+            renderPane();
+        };
+        input.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') { e.preventDefault(); finish(true); }
+            else if (e.key === 'Escape') { e.preventDefault(); finish(false); }
+        });
+        doc.getElementById('nlsp-pt-ok').addEventListener('mousedown', (e) => { e.preventDefault(); finish(true); });
+        doc.getElementById('nlsp-pt-cancel').addEventListener('mousedown', (e) => { e.preventDefault(); finish(false); });
+        /* Không để cú nhấn ✓/✕ bị tính là một lần nhấn vào ô điểm */
+        ['nlsp-pt-ok', 'nlsp-pt-cancel'].forEach((id) => doc.getElementById(id).addEventListener('click', (e) => e.stopPropagation()));
     }
 
     function paintLinkIcon() {
