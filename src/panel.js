@@ -1012,6 +1012,7 @@ function injectFont() {
         state.tasks = Array.isArray(taskData) && taskData.length ? taskData : [];
         state.shop = shopItems || [];
         state.exclusiveFunctions = exclList;
+        state.inventory = []; /* Hệ thống mới: làm trống kho đồ */
         state.initialized = true;
         state._editingSetup = false;
         saveState();
