@@ -1346,22 +1346,34 @@ function paintHomeTasks(){var list=document.getElementById('nlsp-task-list-home'
     }
 
     /* ---------- Cửa hàng ---------- */
+    let shopRequest = ''; /* Yêu cầu người chơi cho lần làm mới cửa hàng (giữ trong phiên) */
     function renderShopBody(body) {
         body.innerHTML = `
-            <div class="nlsp-page-head">
+            <div class="nlsp-page-head" style="flex-wrap:wrap;">
                 <span class="nlsp-page-sub">Điểm hiện tại <span class="nlsp-pt">${state.points}</span></span>
-                <button class="nlsp-btn ghost" id="nlsp-shop-refresh">Làm Mới Sản Phẩm</button>
+                <div style="display:flex;gap:8px;align-items:center;flex:1;justify-content:flex-end;min-width:0;">
+                    <input id="nlsp-shop-request" class="nlsp-input" type="text" maxlength="300" placeholder="Yêu cầu (tuỳ chọn), vd: vũ khí hệ lửa" style="flex:1;max-width:320px;min-width:0;" />
+                    <button class="nlsp-btn ghost" id="nlsp-shop-refresh" style="flex-shrink:0;">Làm Mới Sản Phẩm</button>
+                </div>
             </div>
             <div id="nlsp-shop-list"></div>
         `;
         paintShop();
+        const reqInput = getDoc().getElementById('nlsp-shop-request');
+        if (reqInput) {
+            reqInput.value = shopRequest;
+            reqInput.addEventListener('input', () => { shopRequest = reqInput.value; });
+            reqInput.addEventListener('keydown', (e) => {
+                if (e.key === 'Enter') { e.preventDefault(); const b = getDoc().getElementById('nlsp-shop-refresh'); if (b && !b.disabled) b.click(); }
+            });
+        }
         on('nlsp-shop-refresh', 'click', async () => {
             const btn = getDoc().getElementById('nlsp-shop-refresh');
             if (btn) btn.disabled = true;
             const list = getDoc().getElementById('nlsp-shop-list');
             if (list) list.innerHTML = '<div class="nlsp-loading">Đang tạo sản phẩm…</div>';
             try {
-                const items = await apiGenerateShop(state);
+                const items = await apiGenerateShop(state, shopRequest);
                 state.shop = items;
                 saveState();
                 paintShop();
@@ -2144,13 +2156,15 @@ Nhiệm vụ đầu tiên nên là nhiệm vụ dẫn đường đơn giản. Đ
     }
 
     /* ---------- Nghiệp vụ: Cửa hàng ---------- */
-    async function apiGenerateShop(st) {
+    async function apiGenerateShop(st, request) {
+        const req = String(request || '').replace(/\s+/g, ' ').trim().slice(0, 300);
         const sys = 'Bạn là bộ tạo cửa hàng hệ thống, tạo danh sách sản phẩm phù hợp với thế giới quan. Phải xuất đối tượng JSON nghiêm ngặt, key là products, value là mảng.';
         var pts = st.points || 0;
         var afford = Math.max(50, Math.floor(pts * 1.2));
         var user = `${systemContext(st)}
 Điểm hiện tại: ${pts}
-Hãy tạo 6 sản phẩm, mỗi sản phẩm gồm các trường: name (tên), category (loại, như "tiêu hao/trang bị/nguyên liệu/sách kỹ năng/vật kỳ lạ"), desc (mô tả tác dụng một câu), cost (điểm mua, số nguyên), rarity (độ hiếm, giá trị: Thường/Hiếm/SửThi/HuyềnThoại).
+${req ? `Yêu cầu của người chơi cho lần làm mới này (ưu tiên đáp ứng, nhưng vẫn phải hợp lý với thế giới quan và thực lực nhân vật): ${req}
+` : ''}Hãy tạo 6 sản phẩm, mỗi sản phẩm gồm các trường: name (tên), category (loại, như "tiêu hao/trang bị/nguyên liệu/sách kỹ năng/vật kỳ lạ"), desc (mô tả tác dụng một câu), cost (điểm mua, số nguyên), rarity (độ hiếm, giá trị: Thường/Hiếm/SửThi/HuyềnThoại).
 Nguyên tắc định giá: dựa trên lịch sử trò chuyện để đánh giá giai đoạn thực lực hiện tại của nhân vật — nếu còn yếu/giai đoạn đầu, phần lớn sản phẩm nên phù hợp với thực lực hiện tại (giá vài chục đến vài trăm điểm, chủ yếu Thường/Hiếm); nếu đã mạnh/có thần khí thì có thể tạo đồ mạnh giá cao độ hiếm cao (hàng ngàn đến hàng vạn điểm). Tuyệt đối không thoát khỏi cốt truyện mà cho nhân vật yếu đồ thần. Sản phẩm phải phù hợp cốt truyện và thực lực nhân vật. Chỉ trả về JSON: {"products":[{"name":"","category":"","desc":"","cost":0,"rarity":""}]}`;
         const text = await apiChat(st, { system: sys, user, json: false, temperature: 0.95, maxTokens: 1100 });
         const obj = extractJson(text);
