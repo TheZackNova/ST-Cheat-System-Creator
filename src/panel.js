@@ -1349,13 +1349,11 @@ function paintHomeTasks(){var list=document.getElementById('nlsp-task-list-home'
     let shopRequest = ''; /* Yêu cầu người chơi cho lần làm mới cửa hàng (giữ trong phiên) */
     function renderShopBody(body) {
         body.innerHTML = `
-            <div class="nlsp-page-head" style="flex-wrap:wrap;">
+            <div class="nlsp-page-head" style="margin-bottom:8px;">
                 <span class="nlsp-page-sub">Điểm hiện tại <span class="nlsp-pt">${state.points}</span></span>
-                <div style="display:flex;gap:8px;align-items:center;flex:1;justify-content:flex-end;min-width:0;">
-                    <input id="nlsp-shop-request" class="nlsp-input" type="text" maxlength="300" placeholder="Yêu cầu (tuỳ chọn), vd: vũ khí hệ lửa" style="flex:1;max-width:320px;min-width:0;" />
-                    <button class="nlsp-btn ghost" id="nlsp-shop-refresh" style="flex-shrink:0;">Làm Mới Sản Phẩm</button>
-                </div>
+                <button class="nlsp-btn ghost" id="nlsp-shop-refresh" style="flex-shrink:0;">Làm Mới Sản Phẩm</button>
             </div>
+            <input id="nlsp-shop-request" class="nlsp-input" type="text" maxlength="300" placeholder="Yêu cầu khi làm mới (tuỳ chọn), vd: vũ khí hệ lửa" style="display:block;width:100%;margin-bottom:14px;" />
             <div id="nlsp-shop-list"></div>
         `;
         paintShop();
