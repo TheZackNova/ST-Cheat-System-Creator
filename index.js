@@ -92,7 +92,32 @@ const TH = {
         if (f) return f(name);
         const data = await loadWorldInfoNative(name);
         const entries = data && data.entries ? Object.values(data.entries) : [];
-        return entries.map((e) => ({ name: e.comment || '', comment: e.comment || '', content: e.content || '', uid: e.uid }));
+        return entries.map((e) => ({
+            name: e.comment || '', comment: e.comment || '', content: e.content || '', uid: e.uid,
+            keys: Array.isArray(e.key) ? e.key : [], constant: !!e.constant, enabled: !e.disable,
+        }));
+    },
+    /* Tên các sách thế giới gắn với thẻ nhân vật hiện tại và với chat hiện tại */
+    getCharWorldbookNames() {
+        const names = [];
+        const add = (n) => { if (typeof n === 'string' && n.trim() && !names.includes(n)) names.push(n); };
+        const charNames = th('getCharWorldbookNames');
+        if (charNames) {
+            try {
+                const r = charNames('current') || {};
+                add(r.primary);
+                (r.additional || []).forEach(add);
+            } catch (e) { /* bỏ qua, dùng cách gốc */ }
+        }
+        const chatName = th('getChatWorldbookName');
+        if (chatName) {
+            try { add(chatName('current')); } catch (e) { /* bỏ qua */ }
+        }
+        const c = ctx();
+        const ch = c.characters && c.characterId !== undefined ? c.characters[c.characterId] : null;
+        add(ch && ch.data && ch.data.extensions && ch.data.extensions.world);
+        add(c.chatMetadata && c.chatMetadata.world_info);
+        return names;
     },
 };
 // Only exposed when Tavern Helper provides it; the panel checks typeof before calling.

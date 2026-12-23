@@ -58,6 +58,8 @@ export function startPanel(TH, host) {
             theme: 'hl-dark',
             exclusiveFunctions: [],
             exclusivePreferences: [],
+            taskHistory: [],
+            shopHistory: [],
             exclusiveFunctionCount: 1,
             exclComplexity: 'simple',
             autoRefresh: false,
@@ -2227,13 +2229,14 @@ function paintHomeTasks(){var list=document.getElementById('nlsp-task-list-home'
         if (info.scenario) parts.push('Bối cảnh hiện tại: ' + info.scenario.slice(0, 300));
         return parts.length ? parts.join('\n') : '';
     }
-    function chatHistoryContext(maxCount) {
+    function chatHistoryContext(maxCount, perMsg) {
         maxCount = maxCount || 15;
+        perMsg = perMsg || 250;
         var msgs = getChatHistory(maxCount);
         if (!msgs.length) return '';
         var lines = [];
         for (var i = 0; i < msgs.length; i++) {
-            lines.push(msgs[i].role + '：' + msgs[i].content.slice(0, 250));
+            lines.push(msgs[i].role + '：' + msgs[i].content.slice(0, perMsg));
         }
         return 'Lịch sử trò chuyện gần đây (' + msgs.length + ' tin nhắn):\n' + lines.join('\n');
     }
@@ -2252,16 +2255,90 @@ function paintHomeTasks(){var list=document.getElementById('nlsp-task-list-home'
         });
         return 'Script thẻ nhân vật đã đọc (bao gồm đăng ký zod) tổng cộng ' + sc.length + ' cái:\n' + parts.join('\n----\n');
     }
-    function systemContext(st) {
+    function systemContext(st, perMsg, skipWorldbook) {
         return [
             'Tên hệ thống: ' + st.system.name,
             'Cốt lõi hệ thống: ' + st.system.purpose,
             'Giới thiệu hệ thống: ' + (st.system.summary || ''),
-            worldbookContext(st),
+            skipWorldbook ? '' : worldbookContext(st),
             scriptsContext(st),
             (function(){var cc=charContext();return cc?'【Thông tin thẻ nhân vật hiện tại】\n'+cc:'';})(),
-            (function(){var ch=chatHistoryContext(state.contextFloors || 10);return ch?'【'+ch:'';})()
+            (function(){var ch=chatHistoryContext(state.contextFloors || 10, perMsg);return ch?'【'+ch:'';})()
         ].filter(Boolean).join('\n');
+    }
+
+    /* ---------- Sách thế giới của thẻ nhân vật (tự đọc) ---------- */
+    const loreCache = new Map();
+    async function loadLoreEntries(name) {
+        const hit = loreCache.get(name);
+        if (hit && Date.now() - hit.t < 120000) return hit.entries;
+        let raw = [];
+        try { raw = (await TH.getWorldbook(name)) || []; } catch (e) { console.warn('[Hệ Thống] Không đọc được sách thế giới', name, e); }
+        const entries = (Array.isArray(raw) ? raw : []).map((e) => {
+            const strat = (e && e.strategy) || {};
+            const keys = Array.isArray(e.keys) ? e.keys : (Array.isArray(strat.keys) ? strat.keys : (Array.isArray(e.key) ? e.key : []));
+            return {
+                title: String((e && (e.name || e.comment)) || '').trim(),
+                content: String((e && e.content) || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim(),
+                keys: keys.map((k) => String(k)).filter(Boolean),
+                constant: !!(e && (e.constant || strat.type === 'constant')),
+                enabled: !(e && (e.enabled === false || e.disable))
+            };
+        }).filter((e) => e.enabled && e.content);
+        loreCache.set(name, { t: Date.now(), entries });
+        return entries;
+    }
+    function keyHits(key, text) {
+        const k = String(key || '').trim();
+        if (!k) return false;
+        const m = k.match(/^\/(.+)\/([a-z]*)$/i);
+        if (m) { try { return new RegExp(m[1], m[2]).test(text); } catch (e) { return false; } }
+        return text.includes(k.toLowerCase());
+    }
+    function loreBookNames(st) {
+        let names = [];
+        try { if (typeof TH.getCharWorldbookNames === 'function') names = TH.getCharWorldbookNames() || []; } catch (e) {}
+        if (st.worldbook && st.worldbook.name && !names.includes(st.worldbook.name)) names.push(st.worldbook.name);
+        return names;
+    }
+    /* Chọn các mục sách thế giới liên quan nhất tới chat gần đây (mục luôn bật + mục có từ khoá xuất hiện),
+       phần còn lại xoay vòng ngẫu nhiên để mỗi lần tạo có chất liệu khác nhau */
+    async function loreContext(st, budget) {
+        budget = budget || 6000;
+        const names = loreBookNames(st);
+        if (!names.length) return '';
+        const recent = getChatHistory(st.contextFloors || 10).map((m) => m.content).join('\n').toLowerCase();
+        const pool = [];
+        for (const n of names) for (const e of await loadLoreEntries(n)) {
+            const hits = e.keys.filter((k) => keyHits(k, recent)).length;
+            pool.push({ e, score: (e.constant ? 50 : 0) + hits * 10 + Math.random() * 6 });
+        }
+        if (!pool.length) return '';
+        pool.sort((a, b) => b.score - a.score);
+        const parts = [];
+        let used = 0;
+        for (const { e } of pool) {
+            const piece = '【' + (e.title || 'Mục') + '】' + e.content.slice(0, 700);
+            if (used + piece.length > budget) continue;
+            parts.push(piece);
+            used += piece.length;
+        }
+        return parts.length ? '【Sách thế giới của thẻ nhân vật: ' + names.join(', ') + '】\n' + parts.join('\n') : '';
+    }
+    /* Ngữ cảnh đầy đủ: hệ thống + nhân vật + chat (dài hơn) + sách thế giới của thẻ */
+    async function richContext(st, loreBudget) {
+        const lore = await loreContext(st, loreBudget);
+        return systemContext(st, 600, !!lore) + (lore ? '\n' + lore : '');
+    }
+    function pickRandom(list, n) {
+        const a = list.slice();
+        for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
+        return a.slice(0, n);
+    }
+    function rememberHistory(key, items, max) {
+        const add = items.filter(Boolean);
+        const list = (Array.isArray(state[key]) ? state[key] : []).filter((x) => !add.includes(x));
+        state[key] = list.concat(add).slice(-max);
     }
 
     /* ---------- Nghiệp vụ: Khởi tạo hệ thống ---------- */
@@ -2288,48 +2365,68 @@ Lưu ý: initialPoints là số nguyên, mặc định 0, phạm vi 0~3000. Gi�
     }
 
     /* ---------- Nghiệp vụ: Nhiệm vụ ---------- */
+    const TASK_TYPES = ['Khám phá địa điểm bí ẩn', 'Điều tra / giải mã bí mật', 'Chiến đấu / tiêu diệt mục tiêu cụ thể', 'Hộ tống / bảo vệ một người', 'Xã giao / thuyết phục / đàm phán', 'Thu phục đồng minh hoặc thuộc hạ', 'Chế tạo / cải tiến vật phẩm', 'Buôn bán / kiếm lợi', 'Thử thách lựa chọn đạo đức', 'Tu luyện / đột phá năng lực', 'Xây dựng / phát triển cơ sở, lãnh địa', 'Cứu người / giải nguy', 'Thâm nhập / do thám / lấy trộm', 'Gắn kết tình cảm với một nhân vật', 'Thi đấu / tranh giành danh tiếng', 'Săn báu vật / di tích', 'Giải đố / phá cơ quan', 'Sinh tồn / vượt nghịch cảnh', 'Phá hoại kế hoạch của kẻ địch', 'Thu thập tình báo về một thế lực'];
     async function apiGenerateTask(st, opts) {
-        const sys = 'Bạn là bộ tạo nhiệm vụ hệ thống, tạo danh sách nhiệm vụ dựa trên thiết lập hệ thống và thế giới quan. Phải xuất đối tượng JSON nghiêm ngặt, key là tasks, value là mảng.';
-        const user = `${systemContext(st)}
-${opts && opts.first ? 'Hãy tạo 2~4 nhiệm vụ ban đầu phù hợp với giai đoạn đầu của hệ thống.' : 'Hãy tạo 2~4 nhiệm vụ hệ thống, độ khó tăng dần.'}
-Mỗi nhiệm vụ gồm các trường: name (tên nhiệm vụ), desc (giới thiệu nhiệm vụ), goal (mục tiêu nhiệm vụ), reward (điểm thưởng khi hoàn thành, số nguyên 50~600), itemReward (tùy chọn, tên đạo cụ thưởng khi hoàn thành, có thể để trống).
-Nhiệm vụ đầu tiên nên là nhiệm vụ dẫn đường đơn giản. Độ khó và phần thưởng nên tham chiếu giai đoạn thực lực hiện tại của nhân vật trong lịch sử trò chuyện: nếu nhân vật còn yếu thì tạo nhiệm vụ dễ thưởng thấp, nếu đã mạnh thì tạo nhiệm vụ khó thưởng cao. Chỉ trả về JSON: {"tasks":[{"name":"","desc":"","goal":"","reward":0,"itemReward":""}]}`;
-        const text = await apiChat(st, { system: sys, user, json: false, temperature: 0.85, maxTokens: 1100 });
+        const first = !!(opts && opts.first);
+        const sys = 'Bạn là bộ tạo nhiệm vụ hệ thống. Nhiệm vụ phải bám sát cốt truyện đang diễn ra và thế giới quan của thẻ nhân vật, cụ thể, đa dạng, không lặp lại. Phải xuất đối tượng JSON nghiêm ngặt, key là tasks, value là mảng.';
+        const past = (st.tasks || []).map((t) => t.name + (t.goal ? ' — ' + t.goal : '')).concat((st.taskHistory || []).slice().reverse()).filter((x, i, a) => a.indexOf(x) === i).slice(0, 30);
+        const types = pickRandom(TASK_TYPES, 4);
+        const user = `${await richContext(st)}
+【Trạng thái ký chủ】
+${statusContext(st)}
+${past.length ? '【Các nhiệm vụ đã giao trước đây — KHÔNG được lặp lại hay na ná về tên, mục tiêu, cách làm hoặc phần thưởng】\n' + past.map((x) => '- ' + x).join('\n') + '\n' : ''}
+Hãy tạo ${first ? '3~4 nhiệm vụ mở đầu (nhiệm vụ đầu là dẫn đường dễ)' : '3~5 nhiệm vụ mới'}, độ khó tăng dần.
+Yêu cầu:
+- Mỗi nhiệm vụ phải gắn với chi tiết CỤ THỂ trong cốt truyện gần đây hoặc sách thế giới: tên nhân vật, địa danh, thế lực, sự kiện, vật phẩm có thật trong thế giới. Cấm nhiệm vụ chung chung kiểu "đánh 10 con quái", "thu thập 5 thảo dược".
+- Mỗi nhiệm vụ một kiểu khác nhau. Gợi ý hướng cho lần này (tham khảo, chọn hướng hợp cốt truyện): ${types.join('; ')}.
+- Mục tiêu rõ ràng, làm được trong cốt truyện; mỗi nhiệm vụ một cách hoàn thành khác nhau.
+- Phần thưởng đa dạng, tương xứng độ khó: reward 50~5000 điểm; itemReward là thứ cụ thể có tên riêng (vật phẩm, kỹ năng, bí kíp, thông tin quan trọng, danh hiệu, đồng minh…), mỗi nhiệm vụ một kiểu phần thưởng khác nhau, nhiệm vụ nhỏ có thể để trống.
+- Độ khó và phần thưởng dựa trên thực lực hiện tại của nhân vật trong cốt truyện.
+Mỗi nhiệm vụ gồm: name (tên), desc (bối cảnh nhiệm vụ), goal (mục tiêu), reward (số nguyên), itemReward (có thể trống). Chỉ trả về JSON: {"tasks":[{"name":"","desc":"","goal":"","reward":0,"itemReward":""}]}`;
+        const text = await apiChat(st, { system: sys, user, json: false, temperature: 1.0, maxTokens: 2500 });
         const obj = extractJson(text);
         const arr = obj.tasks || (Array.isArray(obj) ? obj : []);
-        return arr.filter(Boolean).map((t) => ({
+        const tasks = arr.filter(Boolean).map((t) => ({
             name: String(t.name || 'Nhiệm vụ không tên').slice(0, 100),
             desc: String(t.desc || '').slice(0, 500),
             goal: String(t.goal || '').slice(0, 300),
-            reward: Math.max(1, Math.min(9999, Math.floor(Number(t.reward || 100)))),
+            reward: Math.max(1, Math.min(99999, Math.floor(Number(t.reward || 100)))),
             itemReward: String(t.itemReward || '').slice(0, 100),
             status: 'todo'
         }));
+        rememberHistory('taskHistory', tasks.map((t) => t.name + (t.goal ? ' — ' + t.goal.slice(0, 80) : '')), 40);
+        return tasks;
     }
 
     /* ---------- Nghiệp vụ: Cửa hàng ---------- */
     const SHOP_RARITIES = ['Thường', 'Hiếm', 'SửThi', 'HuyềnThoại', 'ThầnThoại'];
+    const SHOP_THEMES = ['vũ khí', 'phòng cụ', 'đan dược / thuốc', 'nguyên liệu quý hiếm', 'bí kíp / sách kỹ năng', 'pháp bảo / vật kỳ lạ', 'công cụ sinh hoạt / sinh tồn', 'thú cưỡi / thú cưng / khế ước', 'bản đồ / tình báo', 'phù chú / vật phẩm dùng một lần', 'trang sức / phụ kiện', 'quà tặng / vật phẩm xã giao', 'vật liệu chế tạo / xây dựng', 'đặc quyền / giấy phép / thân phận'];
     async function apiGenerateShop(st, request) {
         const req = String(request || '').replace(/\s+/g, ' ').trim().slice(0, 300);
         const sys = 'Bạn là bộ tạo cửa hàng hệ thống, tạo danh sách sản phẩm phù hợp với thế giới quan. Phải xuất đối tượng JSON nghiêm ngặt, key là products, value là mảng.';
         var pts = st.points || 0;
         var afford = Math.max(50, Math.floor(pts * 1.2));
-        var user = `${systemContext(st)}
+        const pastShop = (st.shop || []).map((x) => x.name).concat((st.shopHistory || []).slice().reverse()).filter((x, i, a) => a.indexOf(x) === i).slice(0, 40);
+        const themes = pickRandom(SHOP_THEMES, 3);
+        var user = `${await richContext(st)}
 Điểm hiện tại: ${pts}
+Sản phẩm phải mang đậm chất thế giới quan: dùng chất liệu, thế lực, địa danh, văn hoá, nhân vật trong sách thế giới và cốt truyện gần đây để đặt tên và tác dụng; tránh hàng chung chung (bình máu, kiếm sắt…).${pastShop.length ? '\nKHÔNG lặp lại hay na ná các sản phẩm đã bán trước đây: ' + pastShop.join(', ') + '.' : ''}${req ? '' : '\nTrọng tâm lần này (mỗi sản phẩm một loại khác nhau, có thể thêm loại khác hợp cốt truyện): ' + themes.join('; ') + '.'}
 Hãy tạo 6 sản phẩm, mỗi sản phẩm gồm các trường: name (tên), category (loại, như "tiêu hao/trang bị/nguyên liệu/sách kỹ năng/vật kỳ lạ"), desc (mô tả tác dụng một câu), cost (điểm mua, số nguyên), rarity (độ hiếm, giá trị: Thường/Hiếm/SửThi/HuyềnThoại/ThầnThoại).
 Nguyên tắc định giá: dựa trên lịch sử trò chuyện để đánh giá giai đoạn thực lực hiện tại của nhân vật — nếu còn yếu/giai đoạn đầu, phần lớn sản phẩm nên phù hợp với thực lực hiện tại (giá vài chục đến vài trăm điểm, chủ yếu Thường/Hiếm); nếu đã mạnh/có thần khí thì có thể tạo đồ mạnh giá cao độ hiếm cao (hàng ngàn đến hàng vạn điểm). Tuyệt đối không thoát khỏi cốt truyện mà cho nhân vật yếu đồ thần. Sản phẩm phải phù hợp cốt truyện và thực lực nhân vật.${req ? `\n\n【YÊU CẦU BẮT BUỘC CỦA NGƯỜI CHƠI CHO LẦN LÀM MỚI NÀY】${req}\nTẤT CẢ 6 sản phẩm đều phải có tác dụng đúng theo yêu cầu trên — không được chỉ làm 1~2 món theo yêu cầu rồi lấp phần còn lại bằng món khác.
 6 sản phẩm xếp thành thang phẩm cấp tăng dần, theo đúng thứ tự độ hiếm: 1) Thường, 2) Hiếm, 3) SửThi, 4) SửThi, 5) HuyềnThoại, 6) ThầnThoại. Phẩm càng cao thì tác dụng càng mạnh, càng nhiều tính năng (món sau phải vượt trội rõ rệt so với món trước) và giá càng đắt: Thường 50~200, Hiếm 300~800, SửThi 1000~5000, HuyềnThoại 8000~30000, ThầnThoại 50000~200000 điểm.
 Yêu cầu và thang phẩm cấp này được ưu tiên hơn nguyên tắc định giá theo thực lực nhân vật và gợi ý loại sản phẩm ở trên; loại (category) đặt theo đúng bản chất món đồ.` : ''} Chỉ trả về JSON: {"products":[{"name":"","category":"","desc":"","cost":0,"rarity":""}]}`;
-        const text = await apiChat(st, { system: sys, user, json: false, temperature: 0.95, maxTokens: 2000 });
+        const text = await apiChat(st, { system: sys, user, json: false, temperature: 1.0, maxTokens: 2500 });
         const obj = extractJson(text);
         const items = obj.products || obj.shop || obj.items || (Array.isArray(obj) ? obj : []);
-        return items.filter(Boolean).map((it) => ({
+        const products = items.filter(Boolean).map((it) => ({
             name: String(it.name || 'Sản phẩm không tên').slice(0, 100),
             category: String(it.category || 'Chưa phân loại').slice(0, 40),
             desc: String(it.desc || it.function || '').slice(0, 300),
             cost: Math.max(1, Math.floor(Number(it.cost || it.price || 100))),
             rarity: SHOP_RARITIES.includes(it.rarity) ? it.rarity : 'Thường'
         })).sort((a, b) => req ? (SHOP_RARITIES.indexOf(a.rarity) - SHOP_RARITIES.indexOf(b.rarity)) || (a.cost - b.cost) : 0);
+        rememberHistory('shopHistory', products.map((x) => x.name), 60);
+        return products;
     }
 
     /* ---------- Nghiệp vụ: Quay thưởng ---------- */
@@ -2394,7 +2491,7 @@ async function apiGenerateExclusive(st, pref, complexity){
     const sn = st.system.name || 'Hệ Thống';
     const prefText = (typeof pref === 'string' ? pref : '').trim();
     const sys = 'Bạn là nhà thiết kế "bàn tay vàng" cho hệ thống của nhân vật chính. Chỉ xuất một đối tượng JSON, không markdown.';
-    const user = `${systemContext(st)}
+    const user = `${await richContext(st)}
 Hãy thiết kế MỘT chức năng riêng mạnh mẽ, thực dụng cho hệ thống "${sn}". Chức năng phải tạo ra tác động thật: mang lại vật phẩm, điểm, thông tin quan trọng, hoặc thay đổi cục diện cốt truyện — không phải trang trí. Đây là "bàn tay vàng" nên có thể rất mạnh, nhưng phải khớp với thế giới quan, vai trò cốt lõi của hệ thống và cốt truyện hiện tại.
 Không trùng với các chức năng có sẵn: điểm danh, quay thưởng, cửa hàng, nhiệm vụ, phân giải.${prefText ? '\nThiên hướng bắt buộc của người chơi: ' + prefText.slice(0, 400) : ''}
 Trả về JSON: {"name":"tên ngắn gọn","icon":"1 emoji","desc":"mô tả một câu (≤20 từ)","detail":"cơ chế hoạt động cụ thể ${isComplex ? '3~5' : '2~3'} câu: làm được gì, tác động lên vật phẩm/điểm/cốt truyện thế nào, mạnh lên ra sao khi lên cấp","cost":${st.exclCostPoints ? 'số nguyên điểm tiêu hao mỗi lần dùng' : '0'},"actions":[{"name":"tên thao tác ngắn","hint":"thao tác này làm gì"}]}
@@ -2422,7 +2519,7 @@ actions gồm ${isComplex ? '3~5' : '2~3'} thao tác khác nhau, mỗi thao tác
     async function apiExclAction(st, ef, action, input) {
         const recent = (ef.log || []).slice(-5).map((l) => '- ' + l.action + (l.input ? ' (' + l.input + ')' : '') + ': ' + String(l.text || '').slice(0, 200)).join('\n');
         const sys = 'Bạn là bộ máy vận hành chức năng riêng ("bàn tay vàng") của hệ thống. Hãy thực thi thao tác một cách mạnh mẽ, cụ thể, có tác động thật, khớp với cốt truyện và thế giới quan. Chỉ xuất một đối tượng JSON, không markdown.';
-        const user = `${systemContext(st)}
+        const user = `${await richContext(st)}
 【Trạng thái người chơi】
 ${statusContext(st)}
 【Chức năng】${ef.name} (Cấp ${ef.level}, đã dùng ${ef.uses} lần)
@@ -2454,7 +2551,7 @@ Cấp càng cao thì hiệu quả càng mạnh. "gain" chỉ chứa vật phẩm
             'Phong cách ngôn từ: ' + p.tone,
             'Quy tắc hành vi: ' + p.rules,
             '【Bối cảnh hệ thống và cốt truyện】',
-            systemContext(st),
+            await richContext(st, 3000),
             '【Trạng thái hiện tại của ký chủ】',
             statusContext(st),
             'Quy tắc: trả lời ở ngôi thứ nhất, tự nhiên, bám sát cốt truyện và trạng thái hiện tại của ký chủ (điểm, kho đồ, nhiệm vụ, chức năng). Khi ký chủ hỏi nên làm gì, hãy đưa lời khuyên cụ thể dựa trên tình huống và những gì hệ thống có. Mỗi lần trả lời 60~250 chữ.'
