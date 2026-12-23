@@ -1451,11 +1451,39 @@ function paintHomeTasks(){var list=document.getElementById('nlsp-task-list-home'
                 <div class="idesc" style="margin-top:4px;">${escapeText(it.desc || '')}</div>
                 <div class="ibot" style="margin-top:6px;">
                     <span class="nlsp-page-sub">Nguồn: ${escapeText(it.from || '')}${when ? ' · ' + escapeText(when) : ''}</span>
-                    <button class="nlsp-btn" data-use="${i}">Lấy ra</button>
+                    <span style="display:inline-flex;gap:6px;">
+                        <button class="nlsp-btn ghost" data-del="${i}" title="Xoá vật phẩm khỏi túi đồ">Xoá</button>
+                        <button class="nlsp-btn" data-use="${i}">Lấy ra</button>
+                    </span>
                 </div>
             </div>`;
         }).join('');
         list.querySelectorAll('[data-use]').forEach((b) => b.addEventListener('click', () => useInventoryItem(Number(b.getAttribute('data-use')))));
+        /* Xoá: nhấn lần 1 để hỏi xác nhận, nhấn lần 2 trong 3 giây để xoá */
+        list.querySelectorAll('[data-del]').forEach((b) => {
+            let armed = null;
+            b.addEventListener('click', () => {
+                if (!armed) {
+                    b.textContent = 'Xác nhận xoá?';
+                    b.style.color = '#ff8a8a';
+                    b.style.borderColor = '#ff8a8a';
+                    armed = setTimeout(() => { armed = null; b.textContent = 'Xoá'; b.style.color = ''; b.style.borderColor = ''; }, 3000);
+                    return;
+                }
+                clearTimeout(armed);
+                armed = null;
+                deleteInventoryItem(Number(b.getAttribute('data-del')));
+            });
+        });
+    }
+
+    function deleteInventoryItem(idx) {
+        const item = state.inventory && state.inventory[idx];
+        if (!item) return;
+        state.inventory.splice(idx, 1);
+        saveState();
+        toast('Đã xoá「' + (item.name || '') + '」khỏi túi đồ', 'info');
+        paintInventory();
     }
 
     async function useInventoryItem(idx) {
