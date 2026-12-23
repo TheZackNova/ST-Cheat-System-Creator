@@ -788,6 +788,7 @@ function injectFont() {
             </div>
         `);
         bind('close', closePanel);
+        { const wbBox = getDoc().getElementById('nlsp-wb-info'); if (wbBox && wb.name) refreshWbInfo(wbBox); }
         if (editing) bind('back-home', () => { state._editingSetup = false; saveState(); if (!state.initialized) state.initialized = true; render(); });
         if (editing) on('nlsp-back-to-api', 'click', () => { state.connected = false; saveState(); renderApi(); });
         if (editing) on('nlsp-clear-btn', 'click', () => { clearSettings(); });
@@ -1123,6 +1124,8 @@ function injectFont() {
     function renderPane() {
         const pane = getDoc().getElementById('nlsp-pane');
         if (!pane) return;
+        /* Đối Thoại đổi kiểu khung (flex/padding); xoá đi để các trang khác hiển thị đúng */
+        pane.removeAttribute('style');
         if (activeView === 'home') return renderHome(pane);
         if (activeView === 'task') return renderAppView(pane, 'task', 'Nhiệm Vụ Hệ Thống', 'Nhấn Bắt đầu/Hoàn thành để nhận nhiệm vụ và lãnh thưởng', renderTaskBody);
         if (activeView === 'shop') return renderAppView(pane, 'shop', 'Cửa Hàng Hệ Thống', 'Gọi mô hình để tạo và làm mới sản phẩm', renderShopBody);
@@ -1151,7 +1154,7 @@ ${exclIcons}
 `;
 pane.querySelectorAll('.nlsp-app').forEach(function(a){a.addEventListener('click',function(){openView(a.getAttribute('data-app'))})});
 paintHomeTasks();
-var rf=document.getElementById('nlsp-task-refresh-home');if(rf)rf.addEventListener('click',async function(){rf.disabled=true;var list=document.getElementById('nlsp-task-list-home');if(list)list.innerHTML='<div class="nlsp-loading">generating...</div>';try{var tasks=await apiGenerateTask(state,{first:false});state.tasks=tasks||[];saveState();paintHomeTasks();toast('tasks refreshed','success')}catch(e){if(list)list.innerHTML='<div class="nlsp-muted">refresh failed</div>'}finally{rf.disabled=false}});
+var rf=document.getElementById('nlsp-task-refresh-home');if(rf)rf.addEventListener('click',async function(){if(rf.disabled)return;rf.disabled=true;rf.style.opacity='.5';var list=document.getElementById('nlsp-task-list-home');if(list)list.innerHTML='<div class="nlsp-loading">generating...</div>';try{var tasks=await apiGenerateTask(state,{first:false});state.tasks=tasks||[];saveState();paintHomeTasks();toast('tasks refreshed','success')}catch(e){if(list)list.innerHTML='<div class="nlsp-muted">refresh failed</div>'}finally{rf.disabled=false;rf.style.opacity=''}});
 }
 
 function paintHomeTasks(){var list=document.getElementById('nlsp-task-list-home');if(!list)return;if(!state.tasks.length){list.innerHTML='<div class="nlsp-muted">NO ACTIVE TASKS</div>';return}list.innerHTML=state.tasks.map(function(t,i){return'<div class="nlsp-card nlsp-task-card"><div class="tmeta"><span class="seq">#'+(i+1)+'</span><span class="iname">'+escapeText(t.name||'')+'</span>'+(t.status==='done'?'<span class="status-done">DONE</span>':(t.status==='doing'?'<span class="status-doing">ACTIVE</span>':'<span class="nlsp-page-sub">PENDING</span>'))+'</div><div class="tdesc">'+escapeText(t.desc||'')+'</div><div class="tgoal">OBJECTIVE: '+escapeText(t.goal||'')+'</div><div class="treward">REWARD: <span class="nlsp-pt">'+(t.reward||0)+' PTS</span>'+(t.itemReward?' · '+escapeText(t.itemReward):'')+'</div><div class="tactions">'+(t.status==='done'?'<span class="status-done">CLAIMED</span>':'<button class="nlsp-btn ghost" data-home-start="'+i+'" '+(t.status==='doing'?'disabled':'')+'>START</button><button class="nlsp-btn" data-home-done="'+i+'" '+(t.status!=='doing'?'disabled':'')+'>COMPLETE</button>')+'</div></div>'}).join('');list.querySelectorAll('[data-home-start]').forEach(function(b){b.addEventListener('click',function(){var i=Number(b.getAttribute('data-home-start'));var t=state.tasks[i];if(!t||t.status==='doing')return;t.status='doing';saveState();paintHomeTasks();toast('started: '+t.name,'success');reportTaskStart(t)})});list.querySelectorAll('[data-home-done]').forEach(function(b){b.addEventListener('click',function(){completeTask(Number(b.getAttribute('data-home-done')));paintHomeTasks()})})}
@@ -1526,14 +1529,20 @@ function paintHomeTasks(){var list=document.getElementById('nlsp-task-list-home'
             </div>`).join('');
     }
 
+    let drawBusy = false;
     async function doDraw(count) {
+        if (drawBusy) return;
         const cost = count === 10 ? DRAW_COST_TEN : DRAW_COST_ONE;
         if (state.points < cost) return toast('Không đủ điểm, không thể quay thưởng', 'error');
+        drawBusy = true;
+        const btns = ['nlsp-draw-1', 'nlsp-draw-10'].map((id) => getDoc().getElementById(id)).filter(Boolean);
+        btns.forEach((b) => { b.disabled = true; });
         const area = getDoc().getElementById('nlsp-draw-area');
         const old = area ? area.innerHTML : '';
         if (area) area.innerHTML = '<div class="nlsp-loading">Đang tạo kết quả quay thưởng…</div>';
         try {
             const items = await apiGenerateDraw(state, count);
+            if (state.points < cost) throw new Error('Không đủ điểm');
             state.points -= cost;
             const group = { title: count === 10 ? 'Kết quả 10 lần' : 'Kết quả 1 lần', cost, items, time: Date.now() };
             state.draws = [group, ...state.draws].slice(0, 12);
@@ -1547,6 +1556,9 @@ function paintHomeTasks(){var list=document.getElementById('nlsp-task-list-home'
         } catch (e) {
             if (area) area.innerHTML = `<div class="nlsp-muted">Quay thưởng thất bại: ${escapeText(e && e.message || e)}</div>` + old;
             toast('Quay thưởng thất bại', 'error');
+        } finally {
+            drawBusy = false;
+            btns.forEach((b) => { b.disabled = false; });
         }
     }
 
@@ -1569,6 +1581,9 @@ function paintHomeTasks(){var list=document.getElementById('nlsp-task-list-home'
             var inp = getDoc().getElementById('nlsp-decomp-name');
             var name = inp ? String(inp.value||'').trim() : '';
             if (!name) return toast('Vui lòng nhập tên vật phẩm', 'error');
+            var goBtn = getDoc().getElementById('nlsp-decomp-go');
+            if (goBtn && goBtn.disabled) return;
+            if (goBtn) goBtn.disabled = true;
             var stEl = getDoc().getElementById('nlsp-decomp-status');
             if (stEl) stEl.textContent = 'Đang phân giải…';
             try {
@@ -1590,6 +1605,8 @@ function paintHomeTasks(){var list=document.getElementById('nlsp-task-list-home'
                 toast('Phân giải nhận được '+points+' điểm', 'success');
             } catch (e) {
                 if (stEl) { stEl.textContent = 'Phân giải thất bại: ' + (e&&e.message||e); stEl.style.color = '#ff8a8a'; }
+            } finally {
+                if (goBtn) goBtn.disabled = false;
             }
         });
     }
@@ -1704,23 +1721,30 @@ function paintHomeTasks(){var list=document.getElementById('nlsp-task-list-home'
                 const act = b.getAttribute('data-excl-act');
                 const msg = b.getAttribute('data-excl-msg') || ('Đã thực hiện「' + act + '」');
                 b.disabled = true;
-                try { await handleExclAction(act); } catch (e) { toast('Thao tác thất bại: ' + (e && e.message || e), 'error'); }
+                try { await handleExclAction(act, b.getAttribute('data-excl-cost')); } catch (e) { toast('Thao tác thất bại: ' + (e && e.message || e), 'error'); }
                 b.disabled = false;
             });
         });
     }
 
-    async function handleExclAction(act) {
+    async function handleExclAction(act, btnCost) {
         var excls=state.exclusiveFunctions||[];
         var ef=excls[0]||{};
         if(activeView.indexOf('excl')===0){var i=parseInt(activeView.slice(4))||0;ef=excls[i]||{};}
-        if(state.exclCostPoints&&ef.cost>0){if(state.points<ef.cost){toast('Không đủ điểm, cần '+ef.cost+' điểm, hiện chỉ có '+state.points,'error');return}state.points-=ef.cost;saveState();var ptspan=getDoc().getElementById('nlsp-pt-span');if(ptspan)ptspan.textContent=state.points;toast('Đã trừ '+ef.cost+' điểm','info')}
+        /* Chi phí: ưu tiên data-excl-cost trên nút, nếu không có thì dùng cost của chức năng */
+        var cost = Math.floor(Number(btnCost));
+        if (!(cost > 0)) cost = Math.floor(Number(ef.cost) || 0);
+        if (state.exclCostPoints && cost > 0) {
+            if (state.points < cost) { toast('Không đủ điểm, cần ' + cost + ' điểm, hiện chỉ có ' + state.points, 'error'); return; }
+            state.points -= cost; saveState(); renderMainTop();
+            toast('Đã trừ ' + cost + ' điểm', 'info');
+        }
         const stEl = getDoc().getElementById('nlsp-excl-status');
         if (stEl) { stEl.textContent = 'Đang xử lý…'; stEl.style.color = ''; }
         try {
             const result = await apiChat(state, {
                 system: 'Bạn là bộ xử lý chức năng riêng của hệ thống, thực hiện thao tác theo yêu cầu người dùng dựa trên ngữ cảnh hệ thống. Chỉ trả về kết quả ngắn gọn bằng ngôn ngữ tự nhiên, không quá 80 từ.',
-                user: 'Nhãn thao tác chức năng riêng của hệ thống「' + state.system.name + '」: ' + act + '. Hãy thực hiện thao tác này và trả về kết quả.',
+                user: 'Nhãn thao tác chức năng riêng của hệ thống「' + state.system.name + '」: ' + act + '. Hãy thực hiện thao tác này và trả về kết quả. Chỉ khi thao tác thật sự làm thay đổi điểm hệ thống thì ghi rõ dạng "+N điểm" hoặc "-N điểm" (|N| < 100); không thì đừng ghi.',
                 temperature: 0.7, maxTokens: 120
             });
             if (stEl) { stEl.textContent = String(result).trim(); stEl.style.color = '#9dffb0'; }
@@ -1734,11 +1758,11 @@ function paintHomeTasks(){var list=document.getElementById('nlsp-task-list-home'
         }
     }
 
+    /* Chỉ cộng/trừ điểm khi AI ghi rõ dạng "+N điểm" / "-N điểm" (không lấy mọi con số trong câu) */
     function extractPoints(text) {
-        const m = String(text || '').match(/[+-]?\d+/g);
-        if (!m) return 0;
-        let total = 0;
-        for (const s of m) total += parseInt(s, 10) || 0;
+        const re = /([+-])\s*(\d+)\s*(?:điểm|point|points|pts)\b/gi;
+        let total = 0, m;
+        while ((m = re.exec(String(text || '')))) total += (m[1] === '-' ? -1 : 1) * (parseInt(m[2], 10) || 0);
         return Math.abs(total) < 100 ? total : 0;
     }
 
@@ -2252,7 +2276,7 @@ async function apiGenerateExclusive(st, pref, complexity){
     var wb=st.worldbook||{};
     var wbCtx=wb.name&&wb.summary?('Thiết lập sách thế giới《'+wb.name+'》: '+(wb.summary||'').slice(0,400)+'。'):'';
     var bias=prefText?('\nHãy thiết kế chức năng này theo đúng prompt sau: '+prefText.slice(0,300)):(wbCtx?('\nHãy tham khảo thiết lập thế giới quan sau để thiết kế chức năng: '+wbCtx):'');
-    var name='',icon='',desc='',html='',actions=[];
+    var name='',icon='',desc='',html='',actions=[],cost=0;
     for(var attempt=0;attempt<3;attempt++){
         try{
             var r=await apiChat(st,{system:'Bạn là nhà thiết kế UI hệ thống. Chỉ xuất một dòng JSON, không có markdown. Trường html là đoạn HTML hợp lệ (không có script), actions là 2~4 tên nút thao tác. Bạn phải tuân thủ nghiêm ngặt prompt người dùng hoặc thế giới quan sách thế giới để tạo chức năng, nghiêm cấm tự ý thay đổi hướng chức năng, nghiêm cấm tạo nội dung khiêu dâm/người lớn/gợi cảm trừ khi prompt người dùng yêu cầu rõ ràng. Nghiêm cấm các mẫu điểm danh/quay thẻ/triệu hồi/cửa hàng.',
@@ -2260,7 +2284,7 @@ async function apiGenerateExclusive(st, pref, complexity){
             temperature:1.0,maxTokens:isComplex?30000:2000});
             var d=extractJson(r);
             if(d.name&&d.icon&&Array.isArray(d.actions)&&d.actions.length&&d.actions[0]&&d.html&&d.html.length>30){
-                name=d.name;icon=d.icon;desc=d.desc;actions=d.actions;html=d.html;var cost=Number(d.cost)||0;break;
+                name=d.name;icon=d.icon;desc=d.desc;actions=d.actions;html=d.html;cost=Number(d.cost)||0;break;
             }
         }catch(e){}
     }
@@ -2273,7 +2297,7 @@ async function apiGenerateExclusive(st, pref, complexity){
         html='<div class="nlsp-result"><div class="nlsp-section-title">'+name+'</div><div class="nlsp-page-sub">'+desc+'</div><div style="font-size:22px;color:var(--t-accent);font-weight:700;margin:8px 0">{% points %}</div>'+btnHtml+'</div>';
     }
     html=String(html).replace(/<script[^>]*>[\s\S]*?<\/script>/gi,'').replace(/\son\w+\s*=/gi,' data-blocked=');
-    return{name:name,icon:icon,desc:desc,html:html+'<div id="nlsp-excl-status" class="nlsp-page-sub" style="margin-top:10px;min-height:16px"></div>'};
+    return{name:name,icon:icon,desc:desc,cost:Math.max(0,Math.floor(Number(cost)||0)),html:html+'<div id="nlsp-excl-status" class="nlsp-page-sub" style="margin-top:10px;min-height:16px"></div>'};
 }
 
         /* ---------- Nghiệp vụ: Trò chuyện (dùng cài đặt nhân cách) ---------- */
@@ -2329,40 +2353,29 @@ async function apiGenerateExclusive(st, pref, complexity){
     };
 
     /* ---------- 自动刷新引擎 ---------- */
-    var autoRefreshTimer = null;
+    var autoRefreshBound = false;
     var refreshCounter = 0;
-    var lastGenCount = -1;
+    /* Lắng nghe sự kiện MESSAGE_RECEIVED của SillyTavern (bắn ra khi AI trả lời xong) */
     function setupAutoRefresh() {
-        if (state.autoRefresh) {
-            try {
-                var te = window.parent && window.parent.SillyTavern && window.parent.SillyTavern.eventSource;
-                if (!te) { console.warn('[Hệ Thống] Không tìm thấy eventSource, không thể bật tự động làm mới'); return; }
-                if (autoRefreshTimer) return;
-                autoRefreshTimer = setInterval(function() {
-                    try {
-                        var ctx = window.parent.SillyTavern.getContext();
-                        var chat = ctx.chat || [];
-                        var count = chat.length;
-                        if (count === lastGenCount) return;
-                        var lastMsg = chat[chat.length - 1];
-                        if (!lastMsg || lastMsg.is_user) { lastGenCount = count; return; }
-                        if (window.parent.is_generating) return;
-                        lastGenCount = count;
-                        refreshCounter++;
-                        var interval = state.refreshInterval || 1;
-                        if (refreshCounter < interval) {
-                            console.log('[Hệ Thống] Đếm ngược tự động làm mới: ' + refreshCounter + '/' + interval);
-                            return;
-                        }
-                        refreshCounter = 0;
-                        doAutoRefresh();
-                    } catch (e) {}
-                }, 3000);
-                console.log('[Hệ Thống] Tự động làm mới đã bật (kiểm tra mỗi 3 giây)');
-            } catch (e) { console.warn('[Hệ Thống] Khởi động tự động làm mới thất bại:', e); }
-        } else {
-            if (autoRefreshTimer) { clearInterval(autoRefreshTimer); autoRefreshTimer = null; console.log('[Hệ Thống] Tự động làm mới đã tắt'); }
-        }
+        if (autoRefreshBound) return;
+        try {
+            var ctx = window.parent.SillyTavern.getContext();
+            var es = ctx && ctx.eventSource;
+            var ev = ctx && ctx.event_types && ctx.event_types.MESSAGE_RECEIVED;
+            if (!es || !ev) { console.warn('[Hệ Thống] Không tìm thấy eventSource, không thể bật tự động làm mới'); return; }
+            autoRefreshBound = true;
+            es.on(ev, function() {
+                if (!state.autoRefresh) return;
+                refreshCounter++;
+                var interval = state.refreshInterval || 1;
+                if (refreshCounter < interval) {
+                    console.log('[Hệ Thống] Đếm ngược tự động làm mới: ' + refreshCounter + '/' + interval);
+                    return;
+                }
+                refreshCounter = 0;
+                doAutoRefresh();
+            });
+        } catch (e) { console.warn('[Hệ Thống] Khởi động tự động làm mới thất bại:', e); }
     }
     var autoRefreshRunning = false;
     async function doAutoRefresh() {
@@ -2376,6 +2389,8 @@ async function apiGenerateExclusive(st, pref, complexity){
             var shop = await apiGenerateShop(state);
             if (shop && shop.length) { state.shop = shop; }
             saveState();
+            /* Bảng đang mở ở trang Nhiệm vụ/Cửa hàng/Trang chủ thì vẽ lại danh sách */
+            try { paintTasks(); paintShop(); paintHomeTasks(); } catch (e) {}
             console.log('[Hệ Thống] Tự động làm mới hoàn tất: ' + (state.tasks?state.tasks.length:0) + ' nhiệm vụ, ' + (state.shop?state.shop.length:0) + ' sản phẩm');
         } catch (e) {
             console.warn('[Hệ Thống] Tự động làm mới thất bại:', e);
