@@ -1396,6 +1396,7 @@ function paintHomeTasks(){var list=document.getElementById('nlsp-task-list-home'
         list.innerHTML = `<div class="nlsp-grid3">` + state.shop.map((it, i) => `
             <div class="nlsp-card">
                 <div class="iname">${escapeText(it.name || 'Chưa đặt tên')}</div>
+                <span class="nlsp-rarity nlsp-r-${escapeAttr(it.rarity || 'Thường')}">${escapeText(it.rarity || 'Thường')}</span>
                 <span class="icate">${escapeText(it.category || 'Chưa phân loại')}</span>
                 <div class="idesc">${escapeText(it.desc || it.function || '')}</div>
                 <div class="ibot">
@@ -2307,6 +2308,7 @@ Nhiệm vụ đầu tiên nên là nhiệm vụ dẫn đường đơn giản. Đ
     }
 
     /* ---------- Nghiệp vụ: Cửa hàng ---------- */
+    const SHOP_RARITIES = ['Thường', 'Hiếm', 'SửThi', 'HuyềnThoại', 'ThầnThoại'];
     async function apiGenerateShop(st, request) {
         const req = String(request || '').replace(/\s+/g, ' ').trim().slice(0, 300);
         const sys = 'Bạn là bộ tạo cửa hàng hệ thống, tạo danh sách sản phẩm phù hợp với thế giới quan. Phải xuất đối tượng JSON nghiêm ngặt, key là products, value là mảng.';
@@ -2314,9 +2316,11 @@ Nhiệm vụ đầu tiên nên là nhiệm vụ dẫn đường đơn giản. Đ
         var afford = Math.max(50, Math.floor(pts * 1.2));
         var user = `${systemContext(st)}
 Điểm hiện tại: ${pts}
-Hãy tạo 6 sản phẩm, mỗi sản phẩm gồm các trường: name (tên), category (loại, như "tiêu hao/trang bị/nguyên liệu/sách kỹ năng/vật kỳ lạ"), desc (mô tả tác dụng một câu), cost (điểm mua, số nguyên), rarity (độ hiếm, giá trị: Thường/Hiếm/SửThi/HuyềnThoại).
-Nguyên tắc định giá: dựa trên lịch sử trò chuyện để đánh giá giai đoạn thực lực hiện tại của nhân vật — nếu còn yếu/giai đoạn đầu, phần lớn sản phẩm nên phù hợp với thực lực hiện tại (giá vài chục đến vài trăm điểm, chủ yếu Thường/Hiếm); nếu đã mạnh/có thần khí thì có thể tạo đồ mạnh giá cao độ hiếm cao (hàng ngàn đến hàng vạn điểm). Tuyệt đối không thoát khỏi cốt truyện mà cho nhân vật yếu đồ thần. Sản phẩm phải phù hợp cốt truyện và thực lực nhân vật.${req ? `\n\n【YÊU CẦU BẮT BUỘC CỦA NGƯỜI CHƠI CHO LẦN LÀM MỚI NÀY】${req}\nTẤT CẢ 6 sản phẩm đều phải đúng theo yêu cầu trên — không được chỉ làm 1~2 món theo yêu cầu rồi lấp phần còn lại bằng món khác. Hãy tạo 6 biến thể khác nhau trong phạm vi yêu cầu (khác tên, tác dụng, cấp độ, giá). Yêu cầu này được ưu tiên hơn nguyên tắc định giá và loại sản phẩm ở trên; loại (category) đặt theo đúng bản chất món đồ.` : ''} Chỉ trả về JSON: {"products":[{"name":"","category":"","desc":"","cost":0,"rarity":""}]}`;
-        const text = await apiChat(st, { system: sys, user, json: false, temperature: 0.95, maxTokens: 1100 });
+Hãy tạo 6 sản phẩm, mỗi sản phẩm gồm các trường: name (tên), category (loại, như "tiêu hao/trang bị/nguyên liệu/sách kỹ năng/vật kỳ lạ"), desc (mô tả tác dụng một câu), cost (điểm mua, số nguyên), rarity (độ hiếm, giá trị: Thường/Hiếm/SửThi/HuyềnThoại/ThầnThoại).
+Nguyên tắc định giá: dựa trên lịch sử trò chuyện để đánh giá giai đoạn thực lực hiện tại của nhân vật — nếu còn yếu/giai đoạn đầu, phần lớn sản phẩm nên phù hợp với thực lực hiện tại (giá vài chục đến vài trăm điểm, chủ yếu Thường/Hiếm); nếu đã mạnh/có thần khí thì có thể tạo đồ mạnh giá cao độ hiếm cao (hàng ngàn đến hàng vạn điểm). Tuyệt đối không thoát khỏi cốt truyện mà cho nhân vật yếu đồ thần. Sản phẩm phải phù hợp cốt truyện và thực lực nhân vật.${req ? `\n\n【YÊU CẦU BẮT BUỘC CỦA NGƯỜI CHƠI CHO LẦN LÀM MỚI NÀY】${req}\nTẤT CẢ 6 sản phẩm đều phải có tác dụng đúng theo yêu cầu trên — không được chỉ làm 1~2 món theo yêu cầu rồi lấp phần còn lại bằng món khác.
+6 sản phẩm xếp thành thang phẩm cấp tăng dần, theo đúng thứ tự độ hiếm: 1) Thường, 2) Hiếm, 3) SửThi, 4) SửThi, 5) HuyềnThoại, 6) ThầnThoại. Phẩm càng cao thì tác dụng càng mạnh, càng nhiều tính năng (món sau phải vượt trội rõ rệt so với món trước) và giá càng đắt: Thường 50~200, Hiếm 300~800, SửThi 1000~5000, HuyềnThoại 8000~30000, ThầnThoại 50000~200000 điểm.
+Yêu cầu và thang phẩm cấp này được ưu tiên hơn nguyên tắc định giá theo thực lực nhân vật và gợi ý loại sản phẩm ở trên; loại (category) đặt theo đúng bản chất món đồ.` : ''} Chỉ trả về JSON: {"products":[{"name":"","category":"","desc":"","cost":0,"rarity":""}]}`;
+        const text = await apiChat(st, { system: sys, user, json: false, temperature: 0.95, maxTokens: 2000 });
         const obj = extractJson(text);
         const items = obj.products || obj.shop || obj.items || (Array.isArray(obj) ? obj : []);
         return items.filter(Boolean).map((it) => ({
@@ -2324,8 +2328,8 @@ Nguyên tắc định giá: dựa trên lịch sử trò chuyện để đánh g
             category: String(it.category || 'Chưa phân loại').slice(0, 40),
             desc: String(it.desc || it.function || '').slice(0, 300),
             cost: Math.max(1, Math.floor(Number(it.cost || it.price || 100))),
-            rarity: ['Thường', 'Hiếm', 'SửThi', 'HuyềnThoại'].includes(it.rarity) ? it.rarity : 'Thường'
-        }));
+            rarity: SHOP_RARITIES.includes(it.rarity) ? it.rarity : 'Thường'
+        })).sort((a, b) => req ? (SHOP_RARITIES.indexOf(a.rarity) - SHOP_RARITIES.indexOf(b.rarity)) || (a.cost - b.cost) : 0);
     }
 
     /* ---------- Nghiệp vụ: Quay thưởng ---------- */
