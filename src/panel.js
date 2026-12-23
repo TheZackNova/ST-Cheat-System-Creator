@@ -1679,122 +1679,192 @@ function paintHomeTasks(){var list=document.getElementById('nlsp-task-list-home'
     }
 
     /* ---------- Chức năng riêng ---------- */
+    /* Chuẩn hoá dữ liệu chức năng (kể cả bản cũ chỉ có html chứa data-excl-act) */
+    function normalizeExcl(ef) {
+        if (!ef || typeof ef !== 'object') ef = {};
+        let acts = Array.isArray(ef.actions) ? ef.actions : [];
+        if (!acts.length && ef.html) {
+            const re = /data-excl-act\s*=\s*["']([^"']+)["']/g;
+            let m;
+            while ((m = re.exec(String(ef.html)))) if (!acts.includes(m[1])) acts.push(m[1]);
+        }
+        acts = acts.map((a) => (typeof a === 'string' ? { name: a, hint: '' } : { name: String((a && a.name) || ''), hint: String((a && a.hint) || '') }))
+            .filter((a) => a.name.trim()).slice(0, 6);
+        if (!acts.length) acts = [{ name: 'Sử dụng', hint: '' }];
+        ef.actions = acts;
+        ef.uses = Math.max(0, Math.floor(Number(ef.uses) || 0));
+        ef.level = 1 + Math.floor(ef.uses / 5);
+        if (!Array.isArray(ef.log)) ef.log = [];
+        if (typeof ef.memory !== 'string') ef.memory = '';
+        if (typeof ef.detail !== 'string') ef.detail = '';
+        return ef;
+    }
+
+    const exclInputs = {};
+    let exclBusy = false;
+
     function renderExclBody(body, idx) {
-        idx=idx||0;
-        var excls=state.exclusiveFunctions||[];
-        const ef = excls[idx] || {};
-        const prefs=state.exclusivePreferences||[];
-        var curPref=prefs[idx]||'';
-        const streak = state._streak || 0;
-        const reward = Math.floor(streak * 12 + 20 + Math.random() * 30);
-        const html = (ef.html || '')
-            .replace(/\{%\s*points\s*%\}/g, String(state.points))
-            .replace(/\{%\s*streak\s*%\}/g, String(streak))
-            .replace(/\{%\s*reward\s*%\}/g, String(reward));
+        idx = idx || 0;
+        const excls = state.exclusiveFunctions || [];
+        if (!excls[idx]) {
+            body.innerHTML = '<div class="nlsp-muted">Chức năng này không còn tồn tại.</div>';
+            return;
+        }
+        const ef = normalizeExcl(excls[idx]);
+        const costOn = !!state.exclCostPoints;
+        const cost = Math.floor(Number(ef.cost) || 0);
+        const logHtml = ef.log.slice(-10).reverse().map((l) => {
+            const bits = [];
+            if (l.points) bits.push('<span class="nlsp-pt">' + (l.points > 0 ? '+' : '') + l.points + ' điểm</span>');
+            if (l.gained && l.gained.length) bits.push('Nhận: ' + escapeText(l.gained.join(', ')));
+            if (l.consumed && l.consumed.length) bits.push('Tiêu hao: ' + escapeText(l.consumed.join(', ')));
+            let when = '';
+            try { when = new Date(l.time).toLocaleString('vi-VN'); } catch (e) {}
+            return `<div class="nlsp-card" style="margin-bottom:8px;">
+                <div class="nlsp-section-title" style="margin:0 0 4px;">${escapeText(l.action)}${l.input ? ' · ' + escapeText(l.input) : ''}</div>
+                <div class="idesc">${escapeText(l.text || '')}</div>
+                ${bits.length ? `<div class="nlsp-page-sub" style="margin-top:4px;">${bits.join(' · ')}</div>` : ''}
+                <div class="nlsp-page-sub" style="margin-top:2px;opacity:.7;">${escapeText(when)}</div>
+            </div>`;
+        }).join('');
         body.innerHTML = `
-            <div class="nlsp-page-head">
-                <span class="nlsp-page-sub">${escapeText(ef.desc || '')}</span>
-                <button class="nlsp-btn ghost" id="nlsp-excl-refresh">Làm Mới</button>
-                ${state.exclCostPoints ? '<button class="nlsp-btn ghost" id="nlsp-excl-refresh-cost">💰Chi Phí Làm Mới</button>' : ''}
+            <div class="nlsp-card" style="margin-bottom:10px;">
+                <div class="idesc">${escapeText(ef.detail || ef.desc || '')}</div>
+                <div class="nlsp-page-sub" style="margin-top:6px;">Cấp ${ef.level} · Đã dùng ${ef.uses} lần${costOn && cost > 0 ? ' · Chi phí ' + cost + ' điểm/lần' : ''}</div>
             </div>
-            <div id="nlsp-excl-content">${html || '<div class="nlsp-muted">Chức năng riêng đã được tạo, nhấn nút làm mới để tạo lại.</div>'}</div>
+            <textarea id="nlsp-excl-input" class="nlsp-textarea" style="min-height:52px;" placeholder="Mục tiêu / chi tiết cho thao tác (tuỳ chọn), vd: quét khu rừng phía bắc"></textarea>
+            <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:8px;">
+                ${ef.actions.map((a, i) => `<button class="nlsp-btn" data-excl-act="${i}" title="${escapeAttr(a.hint)}">${escapeText(a.name)}</button>`).join('')}
+                <button class="nlsp-btn ghost" data-excl-act="custom" title="Dùng nội dung ô nhập làm thao tác">✦ Theo yêu cầu</button>
+            </div>
             <div id="nlsp-excl-status" class="nlsp-page-sub" style="margin-top:10px;"></div>
+            ${ef.memory ? `<div class="nlsp-section-title" style="margin:14px 0 6px;">Ghi nhớ của chức năng</div><div class="nlsp-card"><div class="idesc">${escapeText(ef.memory)}</div></div>` : ''}
+            <div class="nlsp-section-title" style="margin:14px 0 6px;">Nhật ký</div>
+            <div id="nlsp-excl-log">${logHtml || '<div class="nlsp-muted">Chưa sử dụng lần nào.</div>'}</div>
+            <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:14px;">
+                <button class="nlsp-btn ghost" id="nlsp-excl-refresh">Tạo lại chức năng</button>
+                ${costOn ? '<button class="nlsp-btn ghost" id="nlsp-excl-refresh-cost">💰 Định lại chi phí</button>' : ''}
+            </div>
+            <div id="nlsp-excl-regen"></div>
         `;
-        bindExclActions();
+        const input = getDoc().getElementById('nlsp-excl-input');
+        if (input) {
+            input.value = exclInputs[idx] || '';
+            input.addEventListener('input', () => { exclInputs[idx] = input.value; });
+        }
+        body.querySelectorAll('[data-excl-act]').forEach((b) => {
+            b.disabled = exclBusy;
+            b.addEventListener('click', () => {
+                const key = b.getAttribute('data-excl-act');
+                const text = String((input && input.value) || '').trim();
+                if (key === 'custom') {
+                    if (!text) return toast('Hãy nhập yêu cầu vào ô phía trên', 'error');
+                    return runExclAction(body, idx, text, '');
+                }
+                const a = ef.actions[Number(key)];
+                if (a) runExclAction(body, idx, a.name, text);
+            });
+        });
         on('nlsp-excl-refresh-cost', 'click', async () => {
-            var btn = getDoc().getElementById('nlsp-excl-refresh-cost');
+            const btn = getDoc().getElementById('nlsp-excl-refresh-cost');
             if (btn) btn.disabled = true;
             try {
-                var excls = state.exclusiveFunctions || [];
-                var cur = excls[idx] || {};
+                const cur = state.exclusiveFunctions[idx];
                 cur.cost = await apiRefreshExclCost(state, cur);
-                excls[idx] = cur;
                 saveState();
                 renderExclBody(body, idx);
                 toast('Chi phí đã cập nhật thành ' + cur.cost + ' điểm', 'success');
-            } catch(e) {
+            } catch (e) {
                 toast('Làm mới thất bại: ' + (e && e.message || e), 'error');
+                if (btn) btn.disabled = false;
             }
-            if (btn) btn.disabled = false;
         });
         on('nlsp-excl-refresh', 'click', () => {
-            const area = getDoc().getElementById('nlsp-excl-content');
-            if (!area) return;
-            area.innerHTML = '<div class="nlsp-card" id="nlsp-excl-dialog"><div class="nlsp-section-title">Prompt chức năng riêng</div><div class="nlsp-page-sub" style="margin-bottom:6px">Chỉnh sửa rồi nhấn tạo, để trống thì ngẫu nhiên hoàn toàn.</div><textarea id="nlsp-excl-dlg-pref" class="nlsp-textarea" style="min-height:70px">'+escapeText(curPref)+'</textarea><div style="margin-top:10px;display:flex;gap:8px;justify-content:flex-end"><button class="nlsp-btn ghost" id="nlsp-excl-dlg-cancel">Hủy</button><button class="nlsp-btn" id="nlsp-excl-dlg-go">Tạo với prompt này</button></div></div>';
-            on('nlsp-excl-dlg-cancel', 'click', () => { if(area) renderExclBody(body, idx); });
+            const box = getDoc().getElementById('nlsp-excl-regen');
+            if (!box) return;
+            const prefs = state.exclusivePreferences || [];
+            box.innerHTML = '<div class="nlsp-card" style="margin-top:10px;"><div class="nlsp-section-title">Tạo lại chức năng</div><div class="nlsp-page-sub" style="margin-bottom:6px">Chức năng hiện tại (cấp độ, nhật ký, ghi nhớ) sẽ bị thay thế. Nhập thiên hướng, để trống thì ngẫu nhiên.</div><textarea id="nlsp-excl-dlg-pref" class="nlsp-textarea" style="min-height:70px">' + escapeText(prefs[idx] || '') + '</textarea><div style="margin-top:10px;display:flex;gap:8px;justify-content:flex-end"><button class="nlsp-btn ghost" id="nlsp-excl-dlg-cancel">Hủy</button><button class="nlsp-btn" id="nlsp-excl-dlg-go">Tạo</button></div></div>';
+            on('nlsp-excl-dlg-cancel', 'click', () => { box.innerHTML = ''; });
             on('nlsp-excl-dlg-go', 'click', async () => {
                 const ta = getDoc().getElementById('nlsp-excl-dlg-pref');
-                var p = ta ? String(ta.value||'').trim() : curPref;
-                if (!state.exclusivePreferences) state.exclusivePreferences=[];
-                state.exclusivePreferences[idx]=p;
+                const p = ta ? String(ta.value || '').trim() : '';
+                if (!state.exclusivePreferences) state.exclusivePreferences = [];
+                state.exclusivePreferences[idx] = p;
                 saveState();
-                if (area) area.innerHTML = '<div class="nlsp-loading">Đang tạo chức năng riêng…</div>';
+                box.innerHTML = '<div class="nlsp-loading">Đang tạo chức năng riêng…</div>';
                 try {
-                    const data = await apiGenerateExclusive(state, p);
-                    if(data){if(!state.exclusiveFunctions)state.exclusiveFunctions=[];state.exclusiveFunctions[idx]=data;}
+                    const data = await apiGenerateExclusive(state, p, state.exclComplexity || 'simple');
+                    state.exclusiveFunctions[idx] = data;
+                    exclInputs[idx] = '';
                     saveState();
-                    renderExclBody(body, idx);
-                    toast('Chức năng riêng đã được làm mới', 'success');
+                    renderPane();
+                    toast('Đã tạo lại chức năng「' + data.name + '」', 'success');
                 } catch (e) {
-                    if (area) { area.innerHTML = '<div class="nlsp-card"><div class="nlsp-muted">Làm mới thất bại: '+escapeText(e&&e.message||e)+'</div><button class="nlsp-btn ghost" id="nlsp-excl-retry">Thử Lại</button></div>'; on('nlsp-excl-retry','click',()=>{const b=getDoc().getElementById('nlsp-excl-refresh');if(b)b.click();}); }
-                    toast('Làm mới thất bại', 'error');
+                    box.innerHTML = '<div class="nlsp-muted">Tạo thất bại: ' + escapeText(e && e.message || e) + '</div>';
+                    toast('Tạo thất bại', 'error');
                 }
             });
         });
     }
 
-    function bindExclActions() {
-        var bodyId='nlsp-'+activeView+'-body';
-        const body = getDoc().getElementById(bodyId);
-        if (!body) return;
-        body.querySelectorAll('[data-excl-act]').forEach((b) => {
-            b.addEventListener('click', async () => {
-                const act = b.getAttribute('data-excl-act');
-                const msg = b.getAttribute('data-excl-msg') || ('Đã thực hiện「' + act + '」');
-                b.disabled = true;
-                try { await handleExclAction(act, b.getAttribute('data-excl-cost')); } catch (e) { toast('Thao tác thất bại: ' + (e && e.message || e), 'error'); }
-                b.disabled = false;
-            });
-        });
+    /* Tìm vật phẩm trong kho theo tên (khớp chính xác trước, sau đó khớp một phần) */
+    function findInventoryIndex(name) {
+        const n = String(name || '').trim().toLowerCase();
+        if (!n) return -1;
+        const inv = state.inventory || [];
+        let i = inv.findIndex((it) => String(it.name || '').trim().toLowerCase() === n);
+        if (i < 0) i = inv.findIndex((it) => { const x = String(it.name || '').trim().toLowerCase(); return x && (x.includes(n) || n.includes(x)); });
+        return i;
     }
 
-    async function handleExclAction(act, btnCost) {
-        var excls=state.exclusiveFunctions||[];
-        var ef=excls[0]||{};
-        if(activeView.indexOf('excl')===0){var i=parseInt(activeView.slice(4))||0;ef=excls[i]||{};}
-        /* Chi phí: ưu tiên data-excl-cost trên nút, nếu không có thì dùng cost của chức năng */
-        var cost = Math.floor(Number(btnCost));
-        if (!(cost > 0)) cost = Math.floor(Number(ef.cost) || 0);
+    async function runExclAction(body, idx, action, input) {
+        if (exclBusy) return;
+        const ef = normalizeExcl(state.exclusiveFunctions[idx]);
+        const cost = Math.floor(Number(ef.cost) || 0);
         if (state.exclCostPoints && cost > 0) {
             if (state.points < cost) { toast('Không đủ điểm, cần ' + cost + ' điểm, hiện chỉ có ' + state.points, 'error'); return; }
-            state.points -= cost; saveState(); renderMainTop();
-            toast('Đã trừ ' + cost + ' điểm', 'info');
         }
+        exclBusy = true;
+        body.querySelectorAll('[data-excl-act]').forEach((b) => { b.disabled = true; });
         const stEl = getDoc().getElementById('nlsp-excl-status');
-        if (stEl) { stEl.textContent = 'Đang xử lý…'; stEl.style.color = ''; }
+        if (stEl) { stEl.textContent = 'Đang thực hiện「' + action + '」…'; stEl.style.color = ''; }
         try {
-            const result = await apiChat(state, {
-                system: 'Bạn là bộ xử lý chức năng riêng của hệ thống, thực hiện thao tác theo yêu cầu người dùng dựa trên ngữ cảnh hệ thống. Chỉ trả về kết quả ngắn gọn bằng ngôn ngữ tự nhiên, không quá 80 từ.',
-                user: 'Nhãn thao tác chức năng riêng của hệ thống「' + state.system.name + '」: ' + act + '. Hãy thực hiện thao tác này và trả về kết quả. Chỉ khi thao tác thật sự làm thay đổi điểm hệ thống thì ghi rõ dạng "+N điểm" hoặc "-N điểm" (|N| < 100); không thì đừng ghi.',
-                temperature: 0.7, maxTokens: 120
-            });
-            if (stEl) { stEl.textContent = String(result).trim(); stEl.style.color = '#9dffb0'; }
-            const pts = extractPoints(result);
-            if (pts) { state.points += pts; saveState(); renderMainTop(); toast('Nhận được ' + pts + ' điểm', 'success'); }
-            await insertIntoChat('⭐ ' + (ef.name||'Chức Năng Riêng') + ' · ' + act,
-                'Kết quả thao tác: ' + String(result).trim(),
-                'excl');
+            const res = await apiExclAction(state, ef, action, input);
+            if (state.exclCostPoints && cost > 0) state.points -= cost;
+            const points = Math.floor(Number(res.points) || 0);
+            state.points += points;
+            const gainedItems = (Array.isArray(res.gain) ? res.gain : []).filter((g) => g && g.name);
+            if (gainedItems.length) pushInventory(gainedItems.map((g) => ({ name: g.name, category: g.category, desc: g.desc, rarity: g.rarity, from: ef.name || 'Chức năng riêng' })));
+            const consumed = [];
+            for (const c of (Array.isArray(res.consume) ? res.consume : [])) {
+                const at = findInventoryIndex(typeof c === 'string' ? c : (c && c.name));
+                if (at >= 0) consumed.push(state.inventory.splice(at, 1)[0].name);
+            }
+            const text = String(res.result || '').trim() || 'Thao tác hoàn tất.';
+            ef.uses += 1;
+            ef.level = 1 + Math.floor(ef.uses / 5);
+            if (typeof res.memory === 'string' && res.memory.trim()) ef.memory = res.memory.trim().slice(0, 800);
+            ef.log.push({ time: Date.now(), action, input, text, points, gained: gainedItems.map((g) => String(g.name)), consumed });
+            if (ef.log.length > 30) ef.log = ef.log.slice(-30);
+            state.exclusiveFunctions[idx] = ef;
+            exclInputs[idx] = '';
+            saveState();
+            renderMainTop();
+            const parts = ['Kết quả: ' + text];
+            if (points) parts.push('Điểm ' + (points > 0 ? '+' : '') + points);
+            if (gainedItems.length) parts.push('Nhận được: ' + gainedItems.map((g) => g.name).join(', '));
+            if (consumed.length) parts.push('Tiêu hao: ' + consumed.join(', '));
+            reportAction('excl', 'Người chơi vừa dùng chức năng「' + (ef.name || 'Chức năng riêng') + '」của hệ thống ' + (state.system.name || '') + ' — thao tác「' + action + '」' + (input ? ' (' + input + ')' : '') + '. ' + parts.join('. ') + '. Hãy thể hiện kết quả này trong chính văn.');
+            toast('「' + action + '」hoàn tất' + (points ? ' · ' + (points > 0 ? '+' : '') + points + ' điểm' : ''), 'success');
         } catch (e) {
             if (stEl) { stEl.textContent = 'Thất bại: ' + (e && e.message || e); stEl.style.color = '#ff8a8a'; }
+            toast('Thao tác thất bại', 'error');
+            exclBusy = false;
+            body.querySelectorAll('[data-excl-act]').forEach((b) => { b.disabled = false; });
+            return;
         }
-    }
-
-    /* Chỉ cộng/trừ điểm khi AI ghi rõ dạng "+N điểm" / "-N điểm" (không lấy mọi con số trong câu) */
-    function extractPoints(text) {
-        const re = /([+-])\s*(\d+)\s*(?:điểm|point|points|pts)\b/gi;
-        let total = 0, m;
-        while ((m = re.exec(String(text || '')))) total += (m[1] === '-' ? -1 : 1) * (parseInt(m[2], 10) || 0);
-        return Math.abs(total) < 100 ? total : 0;
+        exclBusy = false;
+        renderExclBody(body, idx);
     }
 
     function renderChatMessages() {
@@ -2299,37 +2369,77 @@ Xác suất độ hiếm: đa số là Thường/Hiếm, SửThi khoảng 10%, H
         return isNaN(num) ? Math.floor(pts * 0.15) || 80 : Math.max(1, num);
     }
 
+    /* Trạng thái hiện tại của người chơi (điểm, kho đồ, nhiệm vụ, chức năng) dùng làm ngữ cảnh cho AI */
+    function statusContext(st) {
+        const lines = ['Điểm hiện tại: ' + (Number(st.points) || 0)];
+        const inv = st.inventory || [];
+        lines.push('Kho đồ (' + inv.length + ' món):');
+        if (!inv.length) lines.push('- (trống)');
+        inv.slice(-40).forEach((it) => {
+            const tags = [it.rarity, it.category].filter(Boolean).join(', ');
+            lines.push('- ' + (it.name || '') + (tags ? ' (' + tags + ')' : '') + (it.desc ? ': ' + String(it.desc).slice(0, 100) : ''));
+        });
+        const doing = (st.tasks || []).filter((t) => t && t.status === 'doing');
+        if (doing.length) lines.push('Nhiệm vụ đang làm:', ...doing.map((t) => '- ' + t.name + (t.goal ? ' — Mục tiêu: ' + t.goal : '')));
+        const fns = (st.exclusiveFunctions || []).filter((f) => f && f.name);
+        if (fns.length) lines.push('Chức năng riêng:', ...fns.map((f) => '- ' + f.name + (f.level ? ' (Cấp ' + f.level + ')' : '') + (f.desc ? ': ' + f.desc : '')));
+        return lines.join('\n');
+    }
+
 async function apiGenerateExclusive(st, pref, complexity){
-    complexity = complexity || 'simple';
-    var isComplex = complexity === 'complex';
-    var sn=st.system.name||'Hệ Thống';var sp=st.system.purpose||'';
-    var prefText=(typeof pref==='string'?pref:'').trim();
-    var wb=st.worldbook||{};
-    var wbCtx=wb.name&&wb.summary?('Thiết lập sách thế giới《'+wb.name+'》: '+(wb.summary||'').slice(0,400)+'。'):'';
-    var bias=prefText?('\nHãy thiết kế chức năng này theo đúng prompt sau: '+prefText.slice(0,300)):(wbCtx?('\nHãy tham khảo thiết lập thế giới quan sau để thiết kế chức năng: '+wbCtx):'');
-    var name='',icon='',desc='',html='',actions=[],cost=0;
-    for(var attempt=0;attempt<3;attempt++){
-        try{
-            var r=await apiChat(st,{system:'Bạn là nhà thiết kế UI hệ thống. Chỉ xuất một dòng JSON, không có markdown. Trường html là đoạn HTML hợp lệ (không có script), actions là 2~4 tên nút thao tác. Bạn phải tuân thủ nghiêm ngặt prompt người dùng hoặc thế giới quan sách thế giới để tạo chức năng, nghiêm cấm tự ý thay đổi hướng chức năng, nghiêm cấm tạo nội dung khiêu dâm/người lớn/gợi cảm trừ khi prompt người dùng yêu cầu rõ ràng. Nghiêm cấm các mẫu điểm danh/quay thẻ/triệu hồi/cửa hàng.',
-            user:'Tạo JSON chức năng tương tác riêng cho hệ thống "'+sn+'"（'+sp.slice(0,90)+'）: {"name":"tên chức năng ≤6 ký tự","icon":"1 emoji","desc":"mô tả ≤12 ký tự","cost":0,"actions":["Thao tác A","Thao tác B","Thao tác C"],"html":"<div>HTML hiển thị thông tin + nút thao tác</div>"}\nYêu cầu cost: '+(state.exclCostPoints?'trường cost là điểm chi phí mỗi lần sử dụng (số nguyên), mỗi nút cần đánh dấu trừ điểm bằng data-excl-cost=\"N\" trong html':'trường cost cố định là 0')+'\nYêu cầu html: '+(isComplex?'800~3000 ký tự, phải bao gồm thẻ <style> để thực hiện CSS phức tạp (hoạt ảnh/gradient/bố cục thẻ/hiệu ứng hover/responsive...), có thể tùy chỉnh tên class, dùng CSS thuần để tạo giao diện tương tác ấn tượng':'150~400 ký tự, class tự do chọn từ ')+'nlsp-card nlsp-page-sub nlsp-pt nlsp-section-title nlsp-btn nlsp-grid3 nlsp-tags nlsp-result nlsp-banner nlsp-row nlsp-center, màu dùng var(--t-accent) var(--t-text) var(--t-title) var(--t-cardBg) var(--t-warn) var(--t-success) var(--t-err) var(--t-pur), {% points %} là placeholder điểm. Mỗi nút thao tác phải có thuộc tính data-excl-act.'+bias,
-            temperature:1.0,maxTokens:isComplex?30000:2000});
-            var d=extractJson(r);
-            if(d.name&&d.icon&&Array.isArray(d.actions)&&d.actions.length&&d.actions[0]&&d.html&&d.html.length>30){
-                name=d.name;icon=d.icon;desc=d.desc;actions=d.actions;html=d.html;cost=Number(d.cost)||0;break;
-            }
-        }catch(e){}
+    const isComplex = complexity === 'complex';
+    const sn = st.system.name || 'Hệ Thống';
+    const prefText = (typeof pref === 'string' ? pref : '').trim();
+    const sys = 'Bạn là nhà thiết kế "bàn tay vàng" cho hệ thống của nhân vật chính. Chỉ xuất một đối tượng JSON, không markdown.';
+    const user = `${systemContext(st)}
+Hãy thiết kế MỘT chức năng riêng mạnh mẽ, thực dụng cho hệ thống "${sn}". Chức năng phải tạo ra tác động thật: mang lại vật phẩm, điểm, thông tin quan trọng, hoặc thay đổi cục diện cốt truyện — không phải trang trí. Đây là "bàn tay vàng" nên có thể rất mạnh, nhưng phải khớp với thế giới quan, vai trò cốt lõi của hệ thống và cốt truyện hiện tại.
+Không trùng với các chức năng có sẵn: điểm danh, quay thưởng, cửa hàng, nhiệm vụ, phân giải.${prefText ? '\nThiên hướng bắt buộc của người chơi: ' + prefText.slice(0, 400) : ''}
+Trả về JSON: {"name":"tên ngắn gọn","icon":"1 emoji","desc":"mô tả một câu (≤20 từ)","detail":"cơ chế hoạt động cụ thể ${isComplex ? '3~5' : '2~3'} câu: làm được gì, tác động lên vật phẩm/điểm/cốt truyện thế nào, mạnh lên ra sao khi lên cấp","cost":${st.exclCostPoints ? 'số nguyên điểm tiêu hao mỗi lần dùng' : '0'},"actions":[{"name":"tên thao tác ngắn","hint":"thao tác này làm gì"}]}
+actions gồm ${isComplex ? '3~5' : '2~3'} thao tác khác nhau, mỗi thao tác là một cách dùng cụ thể của chức năng.`;
+    let d = null, lastErr = null;
+    for (let attempt = 0; attempt < 3 && !d; attempt++) {
+        try {
+            const r = extractJson(await apiChat(st, { system: sys, user, temperature: 1.0, maxTokens: 2000 }));
+            if (r && r.name && Array.isArray(r.actions) && r.actions.length) d = r;
+        } catch (e) { lastErr = e; }
     }
-    name=String(name||'').slice(0,40)||sn.slice(0,12);
-    icon=String(icon||'').slice(0,4)||'✨';
-    desc=String(desc||'').slice(0,80)||sp.slice(0,40);
-    if(!actions.length)actions=[];for(var i=0;i<actions.length;i++)actions[i]=String(actions[i]||'').slice(0,24);
-    if(!html||html.length<30){
-        var btnHtml='';for(var j=0;j<actions.length;j++){btnHtml+='<button class="nlsp-btn" data-excl-act="'+actions[j]+'" style="margin:6px">'+actions[j]+'</button>';}
-        html='<div class="nlsp-result"><div class="nlsp-section-title">'+name+'</div><div class="nlsp-page-sub">'+desc+'</div><div style="font-size:22px;color:var(--t-accent);font-weight:700;margin:8px 0">{% points %}</div>'+btnHtml+'</div>';
-    }
-    html=String(html).replace(/<script[^>]*>[\s\S]*?<\/script>/gi,'').replace(/\son\w+\s*=/gi,' data-blocked=');
-    return{name:name,icon:icon,desc:desc,cost:Math.max(0,Math.floor(Number(cost)||0)),html:html+'<div id="nlsp-excl-status" class="nlsp-page-sub" style="margin-top:10px;min-height:16px"></div>'};
+    if (!d) throw lastErr || new Error('AI không trả về chức năng hợp lệ');
+    return normalizeExcl({
+        name: String(d.name).slice(0, 40),
+        icon: String(d.icon || '✨').slice(0, 4),
+        desc: String(d.desc || '').slice(0, 160),
+        detail: String(d.detail || '').slice(0, 1200),
+        cost: Math.max(0, Math.floor(Number(d.cost) || 0)),
+        actions: d.actions.map((a) => (typeof a === 'string' ? { name: a.slice(0, 40), hint: '' } : { name: String((a && a.name) || '').slice(0, 40), hint: String((a && a.hint) || '').slice(0, 200) })),
+        uses: 0, log: [], memory: ''
+    });
 }
+
+    /* Thực hiện một thao tác của chức năng riêng; AI trả về kết quả có cấu trúc để áp dụng thật */
+    async function apiExclAction(st, ef, action, input) {
+        const recent = (ef.log || []).slice(-5).map((l) => '- ' + l.action + (l.input ? ' (' + l.input + ')' : '') + ': ' + String(l.text || '').slice(0, 200)).join('\n');
+        const sys = 'Bạn là bộ máy vận hành chức năng riêng ("bàn tay vàng") của hệ thống. Hãy thực thi thao tác một cách mạnh mẽ, cụ thể, có tác động thật, khớp với cốt truyện và thế giới quan. Chỉ xuất một đối tượng JSON, không markdown.';
+        const user = `${systemContext(st)}
+【Trạng thái người chơi】
+${statusContext(st)}
+【Chức năng】${ef.name} (Cấp ${ef.level}, đã dùng ${ef.uses} lần)
+Mô tả: ${ef.desc || ''}
+Cơ chế: ${ef.detail || ''}
+${ef.memory ? 'Ghi nhớ của chức năng: ' + ef.memory + '\n' : ''}${recent ? 'Các lần dùng gần đây:\n' + recent + '\n' : ''}
+【Thao tác】${action}${input ? '\nChi tiết / mục tiêu của người chơi: ' + input : ''}
+
+Thực hiện thao tác và trả về JSON:
+{"result":"kết quả cụ thể 1~4 câu (người chơi nhận được/biết được/làm được gì)","points":số nguyên điểm thay đổi (0 nếu không đổi),"gain":[{"name":"","category":"","desc":"tác dụng","rarity":"Thường/Hiếm/SửThi/HuyềnThoại/ThầnThoại"}],"consume":["tên vật phẩm trong Kho đồ bị tiêu hao, nếu có"],"memory":"ghi nhớ tóm tắt cần giữ cho các lần dùng sau (thông tin đã phát hiện, tiến độ…), để trống nếu không đổi"}
+Cấp càng cao thì hiệu quả càng mạnh. "gain" chỉ chứa vật phẩm thật sự nhận được; "consume" chỉ chứa tên vật phẩm có trong Kho đồ.`;
+        const text = await apiChat(st, { system: sys, user, temperature: 0.9, maxTokens: 1500 });
+        const d = extractJson(text);
+        if (!d || typeof d !== 'object' || Array.isArray(d) || !('result' in d)) {
+            const plain = String(text || '').trim();
+            if (!plain) throw new Error('AI không trả về kết quả');
+            return { result: plain.slice(0, 600), points: 0, gain: [], consume: [] };
+        }
+        return d;
+    }
 
         /* ---------- Nghiệp vụ: Trò chuyện (dùng cài đặt nhân cách) ---------- */
     async function apiChatReply(st, userText) {
@@ -2340,18 +2450,19 @@ async function apiGenerateExclusive(st, pref, complexity){
             'Danh tính/Vai trò: ' + p.role,
             'Phong cách ngôn từ: ' + p.tone,
             'Quy tắc hành vi: ' + p.rules,
-            'Hệ thống: ' + st.system.name + '（Cốt lõi: ' + st.system.purpose + '）',
-            st.worldbook.name ? worldbookContext(st) : '',
-            'Quy tắc: trả lời ở ngôi thứ nhất, ngắn gọn tự nhiên, mỗi lần trả lời 60~200 ký tự, tuân thủ thiết lập nhân cách trên.'
+            '【Bối cảnh hệ thống và cốt truyện】',
+            systemContext(st),
+            '【Trạng thái hiện tại của ký chủ】',
+            statusContext(st),
+            'Quy tắc: trả lời ở ngôi thứ nhất, tự nhiên, bám sát cốt truyện và trạng thái hiện tại của ký chủ (điểm, kho đồ, nhiệm vụ, chức năng). Khi ký chủ hỏi nên làm gì, hãy đưa lời khuyên cụ thể dựa trên tình huống và những gì hệ thống có. Mỗi lần trả lời 60~250 chữ.'
         ].filter(Boolean).join('\n');
         const msgs = [];
-        const history = (st.chat || []).filter((m) => m.role !== 'system' || m.content === 'Đang suy nghĩ…').slice(-10);
-        for (const m of history) {
-            if (m.role === 'user') msgs.push({ role: 'user', content: m.content });
-            else if (m.role === 'assistant') msgs.push({ role: 'assistant', content: m.content });
-        }
+        const history = (st.chat || []).filter((m) => m.role === 'user' || m.role === 'assistant').slice(-12);
+        /* Tin nhắn cuối trong lịch sử chính là userText vừa gửi: bỏ để không gửi trùng */
+        if (history.length && history[history.length - 1].role === 'user' && history[history.length - 1].content === userText) history.pop();
+        for (const m of history) msgs.push({ role: m.role, content: m.content });
         msgs.push({ role: 'user', content: userText });
-        return apiChatMessages(st, sys, msgs, { temperature: 0.85, maxTokens: 600 });
+        return apiChatMessages(st, sys, msgs, { temperature: 0.85, maxTokens: 800 });
     }
 
     async function apiChatMessages(st, system, messages, opts) {

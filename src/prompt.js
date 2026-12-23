@@ -51,7 +51,8 @@ function taskLine(t) {
 
 function appLine(f) {
     const desc = clean(f.desc);
-    return `- ${f.icon ? f.icon + ' ' : ''}${clean(f.name)}${desc ? `: ${desc}` : ''}`;
+    const lv = Number(f.level) > 1 ? ` (Cấp ${Number(f.level)})` : '';
+    return `- ${f.icon ? f.icon + ' ' : ''}${clean(f.name)}${lv}${desc ? `: ${desc}` : ''}`;
 }
 
 /**
