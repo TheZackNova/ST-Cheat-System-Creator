@@ -1130,7 +1130,7 @@ function injectFont() {
         if (activeView === 'task') return renderAppView(pane, 'task', 'Nhiệm Vụ Hệ Thống', 'Nhấn Bắt đầu/Hoàn thành để nhận nhiệm vụ và lãnh thưởng', renderTaskBody);
         if (activeView === 'shop') return renderAppView(pane, 'shop', 'Cửa Hàng Hệ Thống', 'Gọi mô hình để tạo và làm mới sản phẩm', renderShopBody);
         if (activeView === 'draw') return renderAppView(pane, 'draw', 'Quay Thưởng Hệ Thống', 'Quay 1 lần ' + DRAW_COST_ONE + ' / 10 lần ' + DRAW_COST_TEN, renderDrawBody);
-        if (activeView === 'decompose') return renderAppView(pane, 'decompose', 'Phân Giải Vật Phẩm', 'Nhập tên vật phẩm để phân giải', renderDecomposeBody);
+        if (activeView === 'decompose') return renderAppView(pane, 'decompose', 'Phân Giải Vật Phẩm', 'Chọn vật phẩm trong Kho đồ để phân giải', renderDecomposeBody);
         if (activeView === 'inventory') return renderAppView(pane, 'inventory', 'Kho Đồ', 'Nhấn "Lấy ra" để lấy vật phẩm khỏi túi', renderInventoryBody);
         if (activeView === 'chat') return renderChatView(pane);
         if (activeView.indexOf('excl')===0){var idx=parseInt(activeView.slice(4))||0;var excls=state.exclusiveFunctions||[];var ef=excls[idx]||{};return renderAppView(pane,'excl'+idx,ef.name||'Chức Năng Riêng',ef.desc||'',function(b){renderExclBody(b,idx)});}
@@ -1566,49 +1566,80 @@ function paintHomeTasks(){var list=document.getElementById('nlsp-task-list-home'
     function renderDecomposeBody(body) {
         body.innerHTML = `
             <div class="nlsp-page-head">
-                <span class="nlsp-page-sub">Nhập tên vật phẩm để phân giải, vật phẩm càng cao cấp thì nhận được càng nhiều điểm</span>
+                <span class="nlsp-page-sub">Chọn vật phẩm trong Kho đồ để phân giải; vật phẩm càng hiếm thì nhận càng nhiều điểm. Vật phẩm sẽ bị xoá khỏi Kho đồ.</span>
             </div>
-            <div class="nlsp-row">
-                <label class="nlsp-label">Tên vật phẩm</label>
-                <input id="nlsp-decomp-name" class="nlsp-input" placeholder="Nhập tên vật phẩm muốn phân giải…" />
-            </div>
-            <div style="margin-top:10px;">
-                <button class="nlsp-btn" id="nlsp-decomp-go">Phân Giải</button>
-            </div>
-            <div id="nlsp-decomp-status" class="nlsp-page-sub" style="margin-top:10px;"></div>
+            <div id="nlsp-decomp-status" class="nlsp-page-sub" style="margin-bottom:10px;"></div>
+            <div id="nlsp-decomp-list"></div>
         `;
-        on('nlsp-decomp-go', 'click', async () => {
-            var inp = getDoc().getElementById('nlsp-decomp-name');
-            var name = inp ? String(inp.value||'').trim() : '';
-            if (!name) return toast('Vui lòng nhập tên vật phẩm', 'error');
-            var goBtn = getDoc().getElementById('nlsp-decomp-go');
-            if (goBtn && goBtn.disabled) return;
-            if (goBtn) goBtn.disabled = true;
-            var stEl = getDoc().getElementById('nlsp-decomp-status');
-            if (stEl) stEl.textContent = 'Đang phân giải…';
-            try {
-                var sysName = state.system.name || 'Bảng Hệ Thống';
-                var r = await apiChat(state, {
-                    system: 'Bạn là chuyên gia phân giải vật phẩm. Dựa trên tên và thiết lập của vật phẩm để đánh giá mức độ hiếm và đưa ra điểm phân giải cùng mô tả ngắn. Chỉ được xuất một dòng JSON.',
-                    user: 'Trong hệ thống「'+sysName+'」phân giải vật phẩm: '+name+'. Tên vật phẩm càng oai/càng hiếm/càng huyền thoại, điểm càng cao (đồ thường 50~200, đồ hiếm 300~800, sử thi 1000~3000, thần binh huyền thoại 5000~20000). Trả về JSON: {"points":số nguyên,"desc":"mô tả một câu về sản phẩm phân giải"}',
-                    temperature: 0.8, maxTokens: 100
-                });
-                var d=extractJson(r);
-                var points=Math.max(10,Math.floor(Number(d.points)||100));
-                var desc=String(d.desc||'').trim()||'Phân giải hoàn tất, nhận được nguyên liệu cơ bản';
-                if (stEl) { stEl.textContent = desc+'（+'+points+' điểm）'; stEl.style.color = '#9dffb0'; }
-                state.points += points;
-                saveState();
-                renderMainTop();
-                await insertIntoChat('Phân giải「' + name + '」', 'Nhận được '+points+' điểm\n'+desc, 'decompose');
-                if (inp) inp.value = '';
-                toast('Phân giải nhận được '+points+' điểm', 'success');
-            } catch (e) {
-                if (stEl) { stEl.textContent = 'Phân giải thất bại: ' + (e&&e.message||e); stEl.style.color = '#ff8a8a'; }
-            } finally {
-                if (goBtn) goBtn.disabled = false;
-            }
-        });
+        paintDecompose();
+    }
+
+    let decompBusy = false;
+    function paintDecompose() {
+        const list = getDoc().getElementById('nlsp-decomp-list');
+        if (!list) return;
+        const inv = state.inventory || [];
+        if (!inv.length) {
+            list.innerHTML = '<div class="nlsp-muted">Kho đồ trống, không có vật phẩm để phân giải.</div>';
+            return;
+        }
+        const rows = inv.map((it, i) => ({ it, i })).reverse();
+        list.innerHTML = rows.map(({ it, i }) => {
+            const rar = it.rarity || 'Thường';
+            return `
+            <div class="nlsp-card" style="margin-bottom:10px;">
+                <div class="tmeta" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+                    <span class="iname">${escapeText(it.name || 'Vật phẩm')}</span>
+                    <span class="nlsp-rarity nlsp-r-${escapeAttr(rar)}">${escapeText(rar)}</span>
+                    <span class="icate">${escapeText(it.category || 'Chưa phân loại')}</span>
+                </div>
+                <div class="idesc" style="margin-top:4px;">${escapeText(it.desc || '')}</div>
+                <div class="ibot" style="margin-top:6px;justify-content:flex-end;">
+                    <button class="nlsp-btn" data-decomp="${i}" ${decompBusy ? 'disabled' : ''}>Phân Giải</button>
+                </div>
+            </div>`;
+        }).join('');
+        list.querySelectorAll('[data-decomp]').forEach((b) => b.addEventListener('click', () => decomposeItem(Number(b.getAttribute('data-decomp')))));
+    }
+
+    async function decomposeItem(idx) {
+        if (decompBusy) return;
+        const item = state.inventory && state.inventory[idx];
+        if (!item) return;
+        decompBusy = true;
+        const doc = getDoc();
+        doc.querySelectorAll('[data-decomp]').forEach((b) => { b.disabled = true; });
+        const stEl = doc.getElementById('nlsp-decomp-status');
+        const name = item.name || 'Vật phẩm';
+        if (stEl) { stEl.textContent = 'Đang phân giải「' + name + '」…'; stEl.style.color = ''; }
+        try {
+            const sysName = state.system.name || 'Bảng Hệ Thống';
+            const r = await apiChat(state, {
+                system: 'Bạn là chuyên gia phân giải vật phẩm. Dựa trên tên, độ hiếm và tác dụng của vật phẩm để đưa ra điểm phân giải cùng mô tả ngắn. Chỉ được xuất một dòng JSON.',
+                user: 'Trong hệ thống「' + sysName + '」phân giải vật phẩm: ' + name
+                    + (item.rarity ? '\nĐộ hiếm: ' + item.rarity : '') + (item.category ? '\nLoại: ' + item.category : '') + (item.desc ? '\nTác dụng: ' + String(item.desc).slice(0, 300) : '')
+                    + '\nĐiểm theo độ hiếm (đồ Thường 50~200, Hiếm 300~800, SửThi 1000~3000, HuyềnThoại/ThầnThoại 5000~20000). Trả về JSON: {"points":số nguyên,"desc":"mô tả một câu về sản phẩm phân giải"}',
+                temperature: 0.8, maxTokens: 100
+            });
+            const d = extractJson(r);
+            const points = Math.max(10, Math.floor(Number(d.points) || 100));
+            const desc = String(d.desc || '').trim() || 'Phân giải hoàn tất, nhận được nguyên liệu cơ bản';
+            /* Tìm lại đúng vật phẩm (danh sách có thể đã đổi trong lúc chờ) */
+            const at = state.inventory.indexOf(item);
+            if (at < 0) throw new Error('Vật phẩm không còn trong Kho đồ');
+            state.inventory.splice(at, 1);
+            state.points += points;
+            saveState();
+            renderMainTop();
+            if (stEl) { stEl.textContent = '「' + name + '」: ' + desc + '（+' + points + ' điểm）'; stEl.style.color = '#9dffb0'; }
+            await insertIntoChat('Phân giải「' + name + '」', 'Nhận được ' + points + ' điểm\n' + desc, 'decompose');
+            toast('Phân giải nhận được ' + points + ' điểm', 'success');
+        } catch (e) {
+            if (stEl) { stEl.textContent = 'Phân giải thất bại: ' + (e && e.message || e); stEl.style.color = '#ff8a8a'; }
+        } finally {
+            decompBusy = false;
+            paintDecompose();
+        }
     }
 
     /* ---------- Đối thoại ---------- */
